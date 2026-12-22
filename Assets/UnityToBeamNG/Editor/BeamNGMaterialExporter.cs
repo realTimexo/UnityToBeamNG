@@ -321,6 +321,7 @@ namespace UnityToBeamNG
             foreach (var m in reg.Materials)
             {
                 var name = reg.NameOf(m);
+                c.Poll("Converting material " + name, 0.85f + 0.03f * entries.Count / reg.Materials.Count);
                 var mainTex = FindTex(m, "_BaseMap", "_MainTex");
                 if (mainTex == null) { var mp = MainTexProp(m); if (mp != null) mainTex = m.GetTexture(mp); }
                 var tint = FindColor(m, "_BaseColor", "_Color");

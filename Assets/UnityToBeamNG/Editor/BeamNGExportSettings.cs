@@ -4,6 +4,8 @@ using UnityEngine;
 
 namespace UnityToBeamNG
 {
+    public enum BeamNGPlateStyle { GameDefault, GermanEU, PlainWhite }
+
     [Serializable]
     public class BeamNGExportSettings
     {
@@ -16,13 +18,16 @@ namespace UnityToBeamNG
         public string description = "";
         public string version = "1.0";
         public string previewImagePath = "";         // optional own preview image for the level list (otherwise a screenshot of the spawn is rendered)
+        public string modIconPath = "";              // icon in the game's mod list (empty = the preview image)
+        public string licensePlateText = "";         // default license plate of the map; # = random digit, @ = random letter; empty = the game's own
+        public BeamNGPlateStyle licensePlateStyle = BeamNGPlateStyle.GameDefault;
         public string exportDirectory = "";
 
         // --- BeamNG ---
         public string beamNGInstallPath = "";        // optional, informational only
         public string beamNGModsFolder = "";         // optional target for "copy ZIP"
         public bool copyZipToModsFolder = false;
-        public string beamNGTargetVersion = "BeamNG.drive 0.40";
+        public string beamNGTargetVersion = "BeamNG.drive 0.41";
 
         // --- Terrain ---
         public int terrainResolution = 1024;         // power of two, 64..8192
@@ -56,6 +61,9 @@ namespace UnityToBeamNG
         public bool vegetationWind = true;           // vertex colours (wind weights) + windScale > 0 + ForestWindEmitter
         public float windStrength = 0.6f;            // windScale of trees / grass
         public bool detailMeshCollision = false;     // collision (bounding box) for detail MESHES (rocks etc.); grass never collides
+
+        // --- Roads ---
+        public bool autoRoadModels = true;           // no road marked: recognise 3D road models by their names
 
         // --- Spawn ---
         public bool terrainPbr = true;               // PBR v1.5 terrain materials + TerrainMaterialTextureSet (real terrain textures). Off = classic v1 (BeamNG may show only an average colour)

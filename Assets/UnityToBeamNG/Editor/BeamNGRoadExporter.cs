@@ -44,7 +44,57 @@ namespace UnityToBeamNG
             return res;
         }
 
-        public static List<RoadPath> Collect(BeamNGExportReport r)
+        /// <summary>What an object marked as road really is: Road Architect road, hand-made points, or a 3D model.</summary>
+        public static BeamNGRoadSource EffectiveSource(BeamNGRoad road)
+        {
+            if (road.source != BeamNGRoadSource.ChildPoints) return road.source;
+            // only the object itself counts: a 3D model next to Road Architect roads (same parent) is NOT a Road Architect road
+            if (FindRaRoad(road.gameObject) != null || RaNodeTransforms(road.gameObject, false) != null) return BeamNGRoadSource.RoadArchitect;
+            if (BeamNGRoadModels.HasPointChildren(road.gameObject)) return BeamNGRoadSource.ChildPoints;
+            return BeamNGRoadModels.HasMeshes(road.gameObject) ? BeamNGRoadSource.MeshSurface : BeamNGRoadSource.ChildPoints;
+        }
+
+        /// <summary>Roads from 3D models. Models with the same traffic settings are traced together, so that neighbouring pieces become one network.</summary>
+        static void CollectModels(List<BeamNGRoad> models, bool searchScene, List<RoadPath> list, BeamNGExportReport r, Action<string> poll)
+        {
+            var unreadable = new List<string>(); int before = list.Count, wide = 0, objects = 0;
+            var groups = new Dictionary<string, KeyValuePair<BeamNGRoad, List<RoadSurface>>>(); var empty = new List<BeamNGRoad>();
+            foreach (var m in models)
+            {
+                string key = m.drivability + "|" + m.oneWay + "|" + m.autoLanes + (m.autoLanes ? "" : "|" + m.lanesLeft + "|" + m.lanesRight);
+                KeyValuePair<BeamNGRoad, List<RoadSurface>> g;
+                if (!groups.TryGetValue(key, out g)) groups[key] = g = new KeyValuePair<BeamNGRoad, List<RoadSurface>>(m, new List<RoadSurface>());
+                int n0 = g.Value.Count; BeamNGRoadModels.FromMarked(m.gameObject, g.Value, unreadable);
+                if (g.Value.Count == n0) empty.Add(m); else objects++;
+            }
+            if (searchScene)
+            {
+                var found = BeamNGRoadModels.FromScene(unreadable);
+                if (found.Count > 0) { groups["scene"] = new KeyValuePair<BeamNGRoad, List<RoadSurface>>(null, found); objects += found.Count; }
+            }
+            foreach (var g in groups.Values)
+            {
+                int tooWide; var lines = BeamNGRoadTracer.Trace(g.Value, poll, out tooWide); wide += tooWide;
+                string name = g.Key != null && models.Count == 1 ? BeamNGEditorUtilities.SafeId(g.Key.name) : "model";
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    var rp = new RoadPath { Name = lines.Count == 1 ? name : name + "_" + (i + 1), Points = lines[i].Points, Width = lines[i].Width, Loop = lines[i].Loop };
+                    if (g.Key != null) { rp.Drivability = g.Key.drivability; rp.OneWay = g.Key.oneWay; rp.AutoLanes = g.Key.autoLanes; rp.LanesLeft = g.Key.lanesLeft; rp.LanesRight = g.Key.lanesRight; }
+                    list.Add(rp);
+                }
+            }
+            foreach (var u in unreadable) r.Add(ReportStatus.WARNING, "Roads", $"'{u}': the road model is not readable, so no road can be found in it.", "Enable 'Read/Write' in the model's import settings.");
+            foreach (var e in empty) r.Add(ReportStatus.WARNING, "Roads", $"'{e.name}': no road surface found in this object, skipped.", "Mark the object that contains the road mesh, or use 'Create road from points'.");
+            if (wide > 0) r.Add(ReportStatus.WARNING, "Roads", $"{wide} area(s) wider than {BeamNGRoadTracer.MaxWidth:F0} m (parking lots, squares) are not used as roads.", "");
+            if (list.Count > before)
+            {
+                float km = 0f; for (int i = before; i < list.Count; i++) for (int k = 1; k < list[i].Points.Count; k++) km += Vector3.Distance(list[i].Points[k - 1], list[i].Points[k]) / 1000f;
+                r.Add(ReportStatus.PASS, "Roads", $"3D road models: {list.Count - before} road section(s), {km:F1} km, found in {objects} object(s)" + (searchScene ? " (recognised automatically by their names, because no road was marked)." : "."));
+            }
+            else if (models.Count > 0) r.Add(ReportStatus.WARNING, "Roads", "No centre line could be found in the marked 3D road models.", "The road surface must face upwards and be at least " + BeamNGRoadTracer.MinWidth + " m wide.");
+        }
+
+        public static List<RoadPath> Collect(BeamNGExportReport r, bool searchModels = false, Action<string> poll = null)
         {
             var list = new List<RoadPath>();
             int roadsFound = 0, piecesFound = 0;
@@ -52,6 +102,7 @@ namespace UnityToBeamNG
             var roads = new List<BeamNGRoad>(UnityEngine.Object.FindObjectsByType<BeamNGRoad>(FindObjectsSortMode.None));
             roads.Sort((a, b) => string.CompareOrdinal(BeamNGEditorUtilities.HierarchyPath(a.transform), BeamNGEditorUtilities.HierarchyPath(b.transform)));
             var seenRa = new HashSet<Component>(); int removedWrong = 0, dupes = 0;
+            var models = new List<BeamNGRoad>();
             foreach (var road in roads)
             {
                 if (!road.gameObject.activeInHierarchy || !road.exportEnabled) continue;
@@ -59,32 +110,25 @@ namespace UnityToBeamNG
                 bool internalObj = false;
                 foreach (var mbx in road.GetComponents<MonoBehaviour>()) if (IsRaInternal(mbx)) { internalObj = true; break; }
                 if (internalObj) { UnityEngine.Object.DestroyImmediate(road); removedWrong++; continue; }
-                var raRoad = road.source == BeamNGRoadSource.RoadArchitect || road.source == BeamNGRoadSource.ChildPoints ? FindRaRoad(road.gameObject) : null;
+                var effectiveSource = EffectiveSource(road);
+                if (effectiveSource == BeamNGRoadSource.MeshSurface) { models.Add(road); roadsFound++; continue; }
+                var raRoad = effectiveSource == BeamNGRoadSource.RoadArchitect ? FindRaRoad(road.gameObject) : null;
                 if (raRoad != null && !seenRa.Add(raRoad)) { dupes++; continue; }
                 roadsFound++;
                 List<Vector3> pts; float w = road.width;
-                var effectiveSource = road.source;
-                // Road Architect nodes found on/around this object: always prefer them over the child objects (meshes etc.)
-                if (effectiveSource == BeamNGRoadSource.ChildPoints && RaNodeTransforms(road.gameObject, true) != null) effectiveSource = BeamNGRoadSource.RoadArchitect;
                 if (effectiveSource == BeamNGRoadSource.RoadArchitect)
                 {
                     float rw;
                     pts = FromRoadArchitect(road, out rw);
                     if (pts == null)
                     {
-                        r.Add(ReportStatus.WARNING, "Roads", $"'{road.name}': no Road Architect road found (components seen: {DescribeComponents(road.gameObject)}).", "Send this list to the tool author, or use 'Create road from points'.");
+                        r.Add(ReportStatus.WARNING, "Roads", $"'{road.name}': no Road Architect road found (components seen: {DescribeComponents(road.gameObject)}).", "Report this list on GitHub, or use 'Create road from points'.");
                         continue;
                     }
                     if (rw > 0.5f) w = rw;
                 }
                 else pts = Dedupe(road.ChildPointPositions());
-                if (pts.Count < 2 && road.source == BeamNGRoadSource.ChildPoints)
-                {
-                    // the user may have marked a mesh object that belongs to a Road Architect road: look around it
-                    float rw2; var alt = FromRoadArchitect(road, out rw2);
-                    if (alt != null && alt.Count >= 2) { pts = alt; if (rw2 > 0.5f) w = rw2; }
-                }
-                if (pts.Count < 2) { r.Add(ReportStatus.WARNING, "Roads", $"'{road.name}': fewer than 2 distinct points, skipped (a mesh object has all children at one position).", "Components seen: " + DescribeComponents(road.gameObject)); continue; }
+                if (pts.Count < 2) { r.Add(ReportStatus.WARNING, "Roads", $"'{road.name}': fewer than 2 distinct points and no 3D road model, skipped.", "Components seen: " + DescribeComponents(road.gameObject)); continue; }
                 list.Add(new RoadPath
                 {
                     Name = BeamNGEditorUtilities.SafeId(road.name), Points = Dedupe(pts), Width = w, Drivability = road.drivability,
@@ -114,12 +158,15 @@ namespace UnityToBeamNG
                 }
             }
 
-            SnapEndpoints(list);
             foreach (var rp in list) rp.Points = Densify(rp.Points, 8f);
+            if (models.Count > 0 || (searchModels && list.Count == 0)) CollectModels(models, models.Count == 0, list, r, poll);
+
+            int joined, crossings;
+            BeamNGRoadNetwork.Connect(list, out joined, out crossings);
             if (list.Count > 0)
-                r.Add(ReportStatus.PASS, "Roads", $"{list.Count} road segment(s) from {roadsFound} road object(s) and {piecesFound} road piece(s) written as invisible DecalRoads (AI/navigation).");
+                r.Add(ReportStatus.PASS, "Roads", $"{list.Count} road segment(s) from {roadsFound} road object(s) and {piecesFound} road piece(s) written as road network (AI, traffic, minimap): {joined} connection(s), {crossings} crossing(s).");
             else if (roadsFound + piecesFound == 0)
-                r.Add(ReportStatus.MANUAL, "Roads", "No BeamNGRoad / BeamNGRoadPiece in the scene: the map has no AI road network (no traffic, no AI routes).", "Use the 'Roads' tab.");
+                r.Add(ReportStatus.MANUAL, "Roads", "No road found in the scene: the map has no AI road network (no traffic, no AI routes).", "Use the 'Roads' tab.");
             return list;
         }
 
@@ -175,26 +222,6 @@ namespace UnityToBeamNG
             float x = (float)((b1 * a22 - b2 * a12) / det), z = (float)((a11 * b2 - a12 * b1) / det);
             return new Vector3(x, y, z);
         }
-
-        static void SnapEndpoints(List<RoadPath> list)
-        {
-            var refs = new List<KeyValuePair<RoadPath, bool>>();
-            foreach (var rp in list) { refs.Add(new KeyValuePair<RoadPath, bool>(rp, true)); refs.Add(new KeyValuePair<RoadPath, bool>(rp, false)); }
-            var done = new bool[refs.Count];
-            for (int i = 0; i < refs.Count; i++)
-            {
-                if (done[i]) continue;
-                var group = new List<int> { i }; done[i] = true;
-                var pi = Get(refs[i]);
-                for (int j = i + 1; j < refs.Count; j++)
-                    if (!done[j] && (Get(refs[j]) - pi).sqrMagnitude <= SnapDistance * SnapDistance) { group.Add(j); done[j] = true; }
-                if (group.Count < 2) continue;
-                var avg = Vector3.zero; foreach (int g in group) avg += Get(refs[g]); avg /= group.Count;
-                foreach (int g in group) Set(refs[g], avg);
-            }
-        }
-        static Vector3 Get(KeyValuePair<RoadPath, bool> e) { var p = e.Key.Points; return e.Value ? p[0] : p[p.Count - 1]; }
-        static void Set(KeyValuePair<RoadPath, bool> e, Vector3 v) { var p = e.Key.Points; if (e.Value) p[0] = v; else p[p.Count - 1] = v; }
 
         // ---------------- Road Architect (reflection, no hard dependency) ----------------
 
@@ -418,8 +445,62 @@ namespace UnityToBeamNG
 
         // ---------------- items.level.json lines ----------------
 
-        public static List<string> BuildLines(List<RoadPath> roads)
+        /// <summary>BeamNG puts DecalRoads onto the terrain. A road that is not on the terrain somewhere (bridge, tunnel, model without
+        /// flattened terrain) keeps its exact height as a chain of waypoints in map.json instead; the game merges both into one network.</summary>
+        static bool NeedsExactHeight(RoadPath rp, Func<Vector3, float?> ground)
         {
+            if (ground == null) return true;   // map without terrain: the engine does not allow DecalRoads there
+            foreach (var p in rp.Points) { var g = ground(p); if (g.HasValue && Mathf.Abs(g.Value - p.y) > 1f) return true; }
+            return false;
+        }
+
+        static void AddSegment(BeamNGExportContext c, string name, RoadPath rp, List<Vector3> P, float width)
+        {
+            // points closer together than the road width would be merged into one by the game
+            float gap = width * 1.15f; var pts = new List<Vector3>();
+            foreach (var p in P) if (pts.Count == 0 || Vector3.Distance(pts[pts.Count - 1], p) >= gap) pts.Add(p);
+            var last = P[P.Count - 1];
+            if (pts[pts.Count - 1] != last) { if (pts.Count > 1 && Vector3.Distance(pts[pts.Count - 1], last) < gap) pts.RemoveAt(pts.Count - 1); pts.Add(last); }
+            pts = Simplify(pts, 0.2f);
+            var names = new List<string>();
+            for (int i = 0; i < pts.Count; i++)
+            {
+                string wn = name + "_wp" + i; names.Add(wn);
+                var b = BeamNGCoordinateConverter.Position(pts[i]); float h = width * 0.5f;
+                c.WaypointLines.Add(new JsonObj().Str("class", "BeamNGWaypoint").Str("name", wn).Str("__parent", "SpeedLimits")
+                    .Arr("position", b.x, b.y, b.z).Raw("rotationMatrix", "[1,0,0,0,1,0,0,0,1]").Arr("scale", h, h, h)
+                    .Bool("drawDebug", false).Bool("excludeFromMap", false).ToString());
+            }
+            if (rp.Loop) names.Add(names[0]);
+            var o = new JsonObj().Raw("nodes", BeamNGJson.AS(names)).Num("drivability", rp.Drivability).Bool("oneWay", rp.OneWay);
+            if (!rp.AutoLanes) o.Bool("autoLanes", false).Num("lanesLeft", rp.LanesLeft).Num("lanesRight", rp.LanesRight);
+            c.MapSegments.Add(BeamNGJson.Q(name) + ":" + o);
+        }
+
+        /// <summary>Ramer-Douglas-Peucker: drops points that lie (almost) on the line between their neighbours.</summary>
+        public static List<Vector3> Simplify(List<Vector3> P, float tol)
+        {
+            if (P.Count < 3) return P;
+            var keep = new bool[P.Count]; keep[0] = keep[P.Count - 1] = true;
+            var st = new Stack<KeyValuePair<int, int>>(); st.Push(new KeyValuePair<int, int>(0, P.Count - 1));
+            while (st.Count > 0)
+            {
+                var k = st.Pop(); float best = tol; int bi = -1; var a = P[k.Key]; var ab = P[k.Value] - a; float l2 = ab.sqrMagnitude;
+                for (int i = k.Key + 1; i < k.Value; i++)
+                {
+                    float t = l2 < 1e-6f ? 0f : Mathf.Clamp01(Vector3.Dot(P[i] - a, ab) / l2); float d = Vector3.Distance(P[i], a + ab * t);
+                    if (d > best) { best = d; bi = i; }
+                }
+                if (bi < 0) continue;
+                keep[bi] = true; st.Push(new KeyValuePair<int, int>(k.Key, bi)); st.Push(new KeyValuePair<int, int>(bi, k.Value));
+            }
+            var res = new List<Vector3>(); for (int i = 0; i < P.Count; i++) if (keep[i]) res.Add(P[i]);
+            return res;
+        }
+
+        public static List<string> BuildLines(List<RoadPath> roads, BeamNGExportContext c = null, Func<Vector3, float?> ground = null)
+        {
+            int exact = 0;
             var lines = new List<string>();
             var used = new HashSet<string>();
             foreach (var rp in roads)
@@ -430,9 +511,16 @@ namespace UnityToBeamNG
                 // BeamNG builds road edges from node width and neighbouring nodes: drop nodes closer than 2 m and sharp spikes
                 // (log: "centerline to edge distance exceeding 20m"), cap the width.
                 var clean = new List<Vector3>();
-                foreach (var pt in rp.Points)
+                for (int pi = 0; pi < rp.Points.Count; pi++)
                 {
-                    if (clean.Count > 0 && Vector3.Distance(clean[clean.Count - 1], pt) < 2f) continue;
+                    var pt = rp.Points[pi]; bool end = pi == rp.Points.Count - 1;
+                    if (clean.Count > 0 && Vector3.Distance(clean[clean.Count - 1], pt) < 1.4f)
+                    {
+                        // the end point is the connection to the next road: it always stays
+                        if (end && clean.Count > 1) clean[clean.Count - 1] = pt; else if (end) clean.Add(pt);
+                        continue;
+                    }
+                    if (end) { clean.Add(pt); continue; }
                     if (clean.Count >= 2)
                     {
                         var d1 = clean[clean.Count - 1] - clean[clean.Count - 2]; var d2 = pt - clean[clean.Count - 1]; d1.y = 0f; d2.y = 0f;
@@ -442,6 +530,7 @@ namespace UnityToBeamNG
                 }
                 if (clean.Count < 2) clean = rp.Points;
                 float wcap = Mathf.Clamp(rp.Width, 2f, 24f);
+                if (c != null && NeedsExactHeight(rp, ground)) { AddSegment(c, name, rp, clean, wcap); exact++; continue; }
                 for (int i = 0; i < clean.Count; i++)
                 {
                     var b = BeamNGCoordinateConverter.Position(clean[i]);
@@ -451,12 +540,14 @@ namespace UnityToBeamNG
                 nodes.Append(']');
                 var o = new JsonObj().Str("class", "DecalRoad").Str("name", name).Str("__parent", "Roads")
                     .Str("material", "road_invisible").Num("textureLength", 5f).Num("drivability", rp.Drivability)
-                    .Bool("improvedSpline", true).Bool("overObjects", true).Bool("oneWay", rp.OneWay).Bool("looped", rp.Loop)
+                    .Bool("improvedSpline", true).Bool("overObjects", false)   // true: BeamNG searches the ground below the road edges and gets broken points where nothing is below; one of them destroys the whole network
+                    .Bool("oneWay", rp.OneWay).Bool("looped", rp.Loop)
                     .Bool("autoLanes", rp.AutoLanes);
                 if (!rp.AutoLanes) o.Num("lanesLeft", rp.LanesLeft).Num("lanesRight", rp.LanesRight);
                 o.Raw("nodes", nodes.ToString());
                 lines.Add(o.ToString());
             }
+            if (exact > 0) c.Report.Add(ReportStatus.PASS, "Roads", $"{exact} road segment(s) are not on a terrain (bridge, tunnel, map without terrain): written with their exact height to map.json.");
             return lines;
         }
     }

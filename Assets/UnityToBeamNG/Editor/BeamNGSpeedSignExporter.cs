@@ -35,7 +35,7 @@ namespace UnityToBeamNG
                     var p = BeamNGCoordinateConverter.Position(pts[i]);
                     c.WaypointLines.Add(new JsonObj().Str("class", "BeamNGWaypoint").Str("name", wn).Str("__parent", "SpeedLimits")
                         .Arr("position", p.x, p.y, p.z).Raw("rotationMatrix", "[1,0,0,0,1,0,0,0,1]")
-                        .Arr("scale", 2f, 2f, 2f).Bool("drawDebug", false).Bool("excludeFromMap", false).ToString());
+                        .Arr("scale", Mathf.Min(5f, width * 0.5f), Mathf.Min(5f, width * 0.5f), Mathf.Min(5f, width * 0.5f)).Bool("drawDebug", false).Bool("excludeFromMap", false).ToString());
                 }
                 segs.Add(BeamNGJson.Q(id) + ":" + new JsonObj().Raw("nodes", "[" + string.Join(",", names) + "]").Num("speedLimit", sg.MetersPerSecond).Num("drivability", 1f).ToString());
             }
@@ -57,7 +57,7 @@ namespace UnityToBeamNG
                     var p = BeamNGCoordinateConverter.Position(zp[i]);
                     c.WaypointLines.Add(new JsonObj().Str("class", "BeamNGWaypoint").Str("name", wn).Str("__parent", "SpeedLimits")
                         .Arr("position", p.x, p.y, p.z).Raw("rotationMatrix", "[1,0,0,0,1,0,0,0,1]")
-                        .Arr("scale", 2f, 2f, 2f).Bool("drawDebug", false).Bool("excludeFromMap", false).ToString());
+                        .Arr("scale", Mathf.Min(5f, zw * 0.5f), Mathf.Min(5f, zw * 0.5f), Mathf.Min(5f, zw * 0.5f)).Bool("drawDebug", false).Bool("excludeFromMap", false).ToString());
                 }
                 segs.Add(BeamNGJson.Q(zid) + ":" + new JsonObj().Raw("nodes", "[" + string.Join(",", znames) + "]").Num("speedLimit", z.MetersPerSecond).Num("drivability", 1f).ToString());
                 zoneCount++;
@@ -66,13 +66,20 @@ namespace UnityToBeamNG
             if (zoneBad > 0) r.Add(ReportStatus.WARNING, "Traffic", $"{zoneBad} speed zone(s) not exported: start and end node must both be next to the SAME marked road.", "Assign both nodes and mark the road in the Roads tab.");
             if (segs.Count > 0)
             {
-                File.WriteAllText(c.Abs("map.json"), "{\n\"segments\":{\n" + string.Join(",\n", segs) + "\n}\n}\n", new UTF8Encoding(false));
-                c.Require("map.json");
+                c.MapSegments.AddRange(segs);
                 r.Add(ReportStatus.PASS, "Traffic", $"{segs.Count} speed limit(s) written to map.json (speedLimit in m/s on a chain of waypoints along the road in front of the sign).");
                 r.Add(ReportStatus.MANUAL, "Traffic", "Speed limits follow the BeamNG docs (map.json segments with speedLimit + BeamNGWaypoint nodes merged into the road network). BeamNG's docs do not describe sign objects, so how the game shows the limit to the driver is untested.", "Check the AI speed / the game's speed limit display on that road.");
             }
             if (noRoad > 0) r.Add(ReportStatus.WARNING, "Traffic", $"{noRoad} speed sign(s) have no marked road within {BeamNGSignalExporter.SnapRange:F0} m: the limit is not applied (the sign is only a model).", "Mark the road in the Roads tab or move the sign next to the road.");
             if (visualOnly > 0) r.Add(ReportStatus.PASS, "Traffic", $"{visualOnly} speed sign(s) are visual only (affectNavigation off).");
+        }
+
+        /// <summary>map.json: speed limits and roads with exact height.</summary>
+        public static void WriteMapJson(BeamNGExportContext c)
+        {
+            if (c.MapSegments.Count == 0) return;
+            File.WriteAllText(c.Abs("map.json"), "{\n\"segments\":{\n" + string.Join(",\n", c.MapSegments) + "\n}\n}\n", new UTF8Encoding(false));
+            c.Require("map.json");
         }
 
         static bool Project(BeamNGExportContext c, Vector3 pos, out RoadPath path, out int seg, out float t)

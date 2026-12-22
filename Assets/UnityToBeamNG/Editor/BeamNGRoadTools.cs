@@ -28,6 +28,7 @@ namespace UnityToBeamNG
                 if (target.GetComponent<BeamNGRoad>() != null) continue;
                 var road = Undo.AddComponent<BeamNGRoad>(target);
                 if (ra) road.source = BeamNGRoadSource.RoadArchitect;
+                else if (!BeamNGRoadModels.HasPointChildren(target) && BeamNGRoadModels.HasMeshes(target)) road.source = BeamNGRoadSource.MeshSurface;
                 added++;
             }
             return added;
@@ -51,6 +52,43 @@ namespace UnityToBeamNG
                 added++;
             }
             return added;
+        }
+
+        static List<RoadPath> preview;
+        public static bool PreviewVisible { get { return preview != null; } }
+        public static void HidePreview() { preview = null; SceneView.duringSceneGui -= DrawPreview; SceneView.RepaintAll(); }
+
+        /// <summary>Builds the road network exactly like the export and draws it into the Scene view. Returns a short summary.</summary>
+        public static string ShowPreview(bool searchModels)
+        {
+            var r = new BeamNGExportReport(); List<RoadPath> list;
+            try
+            {
+                FindRoadArchitectRoads();
+                var ctx = new BeamNGExportContext { Progress = (t, p) => EditorUtility.DisplayCancelableProgressBar("Road network", t, p) };
+                list = BeamNGRoadExporter.Collect(r, searchModels, t => ctx.Poll("Roads: " + t, 0.5f));
+            }
+            catch (System.OperationCanceledException) { return "Cancelled."; }
+            finally { EditorUtility.ClearProgressBar(); }
+            HidePreview();
+            if (list.Count > 0) { preview = list; SceneView.duringSceneGui += DrawPreview; SceneView.RepaintAll(); }
+            var sb = new System.Text.StringBuilder(); int n = 0;
+            foreach (var e in r.Entries) if (n++ < 12) sb.AppendLine((e.Status == ReportStatus.PASS ? "" : "[" + e.Status + "] ") + e.Message);
+            return sb.ToString();
+        }
+
+        static void DrawPreview(SceneView sv)
+        {
+            if (preview == null) return;
+            var old = Handles.color;
+            foreach (var p in preview)
+            {
+                var pts = p.Points.ToArray(); for (int i = 0; i < pts.Length; i++) pts[i] += Vector3.up * 0.4f;
+                Handles.color = new Color(1f, 0.55f, 0.1f); Handles.DrawAAPolyLine(6f, pts);
+                if (p.Loop) Handles.DrawAAPolyLine(6f, pts[pts.Length - 1], pts[0]);
+                Handles.color = Color.cyan; Handles.DrawWireDisc(pts[0], Vector3.up, p.Width * 0.5f); Handles.DrawWireDisc(pts[pts.Length - 1], Vector3.up, p.Width * 0.5f);
+            }
+            Handles.color = old;
         }
 
         public static void CreateRoadFromPoints()
@@ -209,7 +247,7 @@ namespace UnityToBeamNG
                     sb.AppendLine(BeamNGEditorUtilities.HierarchyPath(mr.transform) + " | active " + mr.gameObject.activeInHierarchy + " enabled " + mr.enabled + " | pos " + b.center.ToString("F1") + " size " + b.size.ToString("F2") + " | scale " + ls.ToString("F3") + " | mesh " + (m != null ? m.name + " v" + m.vertexCount + (m.isReadable ? "" : " NOT READABLE") : "none") + " | materials " + mr.sharedMaterials.Length + " (empty " + miss + ")" + (mr.GetComponentInParent<LODGroup>() != null ? " | LODGroup" : ""));
                 }
             Debug.Log(sb.ToString());
-            EditorUtility.DisplayDialog("Selected objects", n == 0 ? "No mesh below the selection." : "Details for " + Mathf.Min(n, 25) + " mesh(es) are in the Unity Console (copy them and send them to me).", "OK");
+            EditorUtility.DisplayDialog("Selected objects", n == 0 ? "No mesh below the selection." : "Details for " + Mathf.Min(n, 25) + " mesh(es) are in the Unity Console.", "OK");
         }
 
         public static void CreateSpeedSign(bool withVisuals)

@@ -22,6 +22,7 @@ namespace UnityToBeamNG
             foreach (var f in Directory.GetFiles(c.LevelDir, "*.json", SearchOption.AllDirectories))
             {
                 var name = Path.GetFileName(f);
+                c.Poll("Validating " + name, 0.9f);
                 var rel = f.Substring(c.LevelDir.Length + 1).Replace('\\', '/');
                 try
                 {
@@ -60,6 +61,7 @@ namespace UnityToBeamNG
                 var matText = File.Exists(matFile) ? File.ReadAllText(matFile) : "";
                 foreach (var dae in Directory.GetFiles(Path.Combine(c.LevelDir, "art", "shapes"), "*.dae"))
                 {
+                    c.Poll("Validating " + Path.GetFileName(dae), 0.92f);
                     foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(dae), "<material id=\"[^\"]+\" name=\"([^\"]+)\""))
                         if (!matText.Contains("\"" + m.Groups[1].Value + "\":"))
                         { missing++; r.Add(ReportStatus.ERROR, "Structure", $"Material '{m.Groups[1].Value}' from {Path.GetFileName(dae)} is missing in main.materials.json."); }
@@ -212,12 +214,12 @@ namespace UnityToBeamNG
             return errors;
         }
 
-        /// <summary>Zips Root/levels to zipPath. Entries use '/', root = levels/.</summary>
-        public static void CreateZip(string root, string zipPath)
+        /// <summary>Zips levels/, scripts/, lua/, mod_info/ and vehicles/ to zipPath. Entries use '/'. poll may throw to cancel.</summary>
+        public static void CreateZip(string root, string zipPath, Action<string, float> poll = null)
         {
             if (File.Exists(zipPath)) File.Delete(zipPath);
             var fileList = new List<string>();
-            foreach (var top in new[] { "levels", "scripts", "lua" })
+            foreach (var top in new[] { "levels", "scripts", "lua", "mod_info", "vehicles" })
             {
                 var dir = Path.Combine(root, top);
                 if (Directory.Exists(dir)) fileList.AddRange(Directory.GetFiles(dir, "*", SearchOption.AllDirectories));
@@ -227,13 +229,23 @@ namespace UnityToBeamNG
             using (var zs = new FileStream(zipPath, FileMode.Create))
             using (var za = new ZipArchive(zs, ZipArchiveMode.Create))
             {
+                var buf = new byte[1 << 18]; int fileNo = 0;
                 foreach (var f in files)
                 {
+                    float progress = (float)fileNo++ / files.Length;
                     var entry = f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
                     var ze = za.CreateEntry(entry, System.IO.Compression.CompressionLevel.Optimal);
                     using (var es = ze.Open())
                     using (var fsIn = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read))
-                        fsIn.CopyTo(es);
+                    {
+                        int n;
+                        while (true)
+                        {
+                            if (poll != null) poll(Path.GetFileName(f), progress);
+                            if ((n = fsIn.Read(buf, 0, buf.Length)) <= 0) break;
+                            es.Write(buf, 0, n);
+                        }
+                    }
                 }
             }
         }

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.0 (alpha)
+Tested in Unity 2022.3 and BeamNG.drive 0.41 (AI traffic drives on maps made from 3D road models and on Road Architect maps).
+
+**New**
+- Mod icon: choose an image in the Map tab. The mod list of the game now shows the icon, map name, author, version and the description.
+- Default license plate for the map: text with random letters/digits (for example `K @@ ###`) and a design (BeamNG default, German / EU, plain white).
+- 3D road models become real roads: mark a road model (single pieces or a whole street network in one model) and the tool finds the centre lines, width, junctions and roundabouts. If no road is marked, road models are recognised by their names.
+- Roads tab: preview of the road network in the Scene view.
+
+**Fixed**
+- BeamNG did not detect the roads (no AI, no traffic, broken minimap roads): a single road edge without ground below it destroyed the whole road network. Roads on the terrain are now written without that search; bridges, tunnels and maps without terrain are written with their exact height to `map.json`.
+- Road ends, T-junctions and crossings are connected automatically; bridges stay separate.
+- 3D objects marked as road were ignored when the scene also contained Road Architect roads.
+- Curbs and street models were cut off and wall textures were stretched: BeamNG showed the simplified distance model up close. The simplified model is now only used far away, and only if it still looks like the original.
+- Textures of meshes that share points between materials with different tiling are no longer stretched.
+- Roads and large objects always keep their exact collision.
+- The Cancel button works in every step of the export and leaves no files behind.
+- The description is shown in the game.
+- Remaining German texts are now English.
+- Objects without a mesh are skipped with a warning instead of stopping the export.
+- If BeamNG has the old map open, the export no longer fails; it tells you that the ZIP could not be copied.
+- Minimap picture: roads are drawn again, and road models are no longer drawn as buildings.
+
+## 0.4.4 (alpha)
+- "Check selected objects": shorter text.
+- Fix: compile error "TestAttribute could not be found" in projects without the Unity Test Framework.
+
 ## 0.4.3 (alpha)
 - New: speed limit signs (`BeamNGSpeedSign`, km/h or mph, generated number texture, simple replaceable model, `map.json` speed limit segments along the road in front of the sign).
 - Performance: smart collision (simplified collision mesh for heavy objects, none for tiny ones), automatic distance LOD, meshes above 60,000 vertices are split into parts. The blanket performance warning is replaced by a summary.

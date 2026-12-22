@@ -139,7 +139,7 @@ namespace UnityToBeamNG
             // --- Roads (invisible DecalRoads = AI navigation network) ---
             if (c.RoadLines.Count > 0) WriteLines(c, MG + "Roads/items.level.json", c.RoadLines);
 
-            // --- Gameplay: Spawnpunkte ---
+            // --- Gameplay: spawn points ---
             var gp = new List<string>();
             foreach (var sp in spawns)
             {
@@ -161,7 +161,7 @@ namespace UnityToBeamNG
             foreach (var sp in spawns)
                 spawnArr.Add(new JsonObj().Str("translationId", sp.Info.Display).Str("description", sp.Info.Display)
                     .Str("objectname", sp.Info.Name).Str("preview", "preview.png").ToString());
-            var info = new JsonObj().Str("title", s.mapName).Str("description", string.IsNullOrWhiteSpace(s.description) ? "Made with UnityToBeamNG!" : s.description).Str("authors", s.author)
+            var info = new JsonObj().Str("title", s.mapName).Str("description", BeamNGModInfo.Description(s)).Str("authors", s.author)
                 .Str("version", s.version).Str("defaultSpawnPointName", def.Info.Name)
                 .Raw("defaultDate", new JsonObj().Num("year", 2026).Num("month", 6).Num("day", 20).ToString())
                 .Raw("size", BeamNGJson.A(Mathf.Round(size), Mathf.Round(size)))

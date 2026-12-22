@@ -18,7 +18,7 @@
     ],
     "autoReferenced": false,
     "defineConstraints": [
-        "UNITY_INCLUDE_TESTS"
+        "UNITYTOBEAMNG_TESTS"
     ],
     "versionDefines": [],
     "noEngineReferences": false

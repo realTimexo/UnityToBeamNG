@@ -24,7 +24,7 @@ Build your map in Unity, click **EXPORT TO BEAMNG**, get an installable BeamNG.d
   <img src="https://img.shields.io/github/last-commit/realTimexo/UnityToBeamNG?style=flat-square&color=blue" alt="Last Commit">
   <img src="https://img.shields.io/github/languages/top/realTimexo/UnityToBeamNG?style=flat-square&color=9b59b6" alt="Top Language">
   <img src="https://img.shields.io/badge/Unity-2022.2%2B-black?style=flat-square&logo=unity" alt="Unity">
-  <img src="https://img.shields.io/badge/BeamNG.drive-0.40-orange?style=flat-square" alt="BeamNG.drive">
+  <img src="https://img.shields.io/badge/BeamNG.drive-0.41-orange?style=flat-square" alt="BeamNG.drive">
   <img src="https://img.shields.io/badge/Status-Alpha-orange?style=flat-square" alt="Alpha">
 </p>
 
@@ -37,7 +37,7 @@ Build your map in Unity, click **EXPORT TO BEAMNG**, get an installable BeamNG.d
   </a>
 </p>
 
-> **Status: alpha (v0.4.3).** Meshes, materials, spawn point, collision, terrain height, terrain textures, vegetation (trees/grass with collision) and the minimap have been confirmed working in BeamNG.drive 0.40. The road network (AI), traffic lights, **stop signs, water** and wind sway are **not yet verified in game**. See [Known limitations](#known-limitations).
+> **Status: alpha (v0.5.0).** Meshes, materials, spawn point, collision, terrain, vegetation, the minimap, the **road network with AI traffic**, the mod icon and description and the default license plate have been checked in BeamNG.drive. Traffic light lamps, water and wind sway are **not fully verified in game**. See [Known limitations](#known-limitations).
 
 > **This project is vibe coded.** It was written together with an AI assistant and tested by hand. Expect rough edges, and please [report bugs](https://github.com/realTimexo/UnityToBeamNG/issues/new/choose) with the files listed below - that is how it gets better.
 
@@ -68,7 +68,7 @@ Left: the scene in Unity. Right: the exported map in BeamNG.drive.
 ## Requirements
 
 - Unity 2022.2 or newer (uses `FindObjectsByType`)
-- BeamNG.drive (tested with 0.40)
+- BeamNG.drive (tested with 0.41)
 - Meshes need **Read/Write enabled** in their import settings
 
 ## Install
@@ -131,7 +131,7 @@ Not verified in game yet (best guesses based on the BeamNG documentation):
 
 If something is off, the export report says so. **A successful export means the files were created and structurally validated - it does not mean the map was tested in game.**
 
-## Vegetation and minimap (v0.4.0, untested in game)
+## Vegetation and minimap
 
 Open **Tools > Unity to BeamNG > Vegetation**.
 
@@ -139,7 +139,14 @@ Open **Tools > Unity to BeamNG > Vegetation**.
 - **Trees collide** (trunk shape, `Colmesh-1` node in the DAE). Trees lower than 1.5 m (bushes) do not. Detail meshes can collide via a checkbox; grass never does.
 - **Details:** set the density and the instance budget. Millions of grass blades would make BeamNG slow, so the tool lowers the density automatically when the budget is exceeded (see the report).
 - Forest items have only one uniform scale, so tree width/height scale is averaged. No wind and no far LODs yet.
-- **Minimap:** created automatically (terrain colours, roads, buildings, trees) and added to `info.json`. If it is shifted or flipped in game, send a screenshot.
+- **Minimap:** created automatically (terrain colours, roads, buildings, trees) and added to `info.json`.
+
+## New in 0.5.0
+- **3D road models:** select your road models (or the object that contains them) and press *Roads > Mark selected as BeamNG road*. The centre lines, width and junctions are found in the model. Curbs, sidewalks and rails are left out by their names. Models need *Read/Write* enabled in the import settings.
+- **Road network preview** in the Scene view (Roads tab).
+- **Mod icon and description** in BeamNG's mod list (Map tab).
+- **Default license plate** (Map tab): `#` = random digit, `@` = random letter.
+- **Cancel** works in every step. See the [changelog](CHANGELOG.md) for all fixes.
 
 ## New in 0.4.3
 - **Speed limit signs** (Traffic tab): simple model with the number on it (pole + sign, replaceable by your own 3D model), limit in **km/h or mph** per sign. The limit is applied to the road in front of the sign (length adjustable) via `map.json` (speed limit in m/s on the road network, per the BeamNG docs). Untested in game.
@@ -199,12 +206,13 @@ Built against the public [BeamNG documentation](https://documentation.beamng.com
 
 Grab the newest ZIP from the **[Releases page](https://github.com/realTimexo/UnityToBeamNG/releases)** and unpack it into your Unity project (it contains `Assets/UnityToBeamNG`). Found a problem? Use the **Report an issue** button in the tool window or [open an issue](https://github.com/realTimexo/UnityToBeamNG/issues).
 
-## Roads, AI and traffic lights (v0.3.2, untested in game)
+## Roads, AI and traffic lights
 
 Open **Tools > Unity to BeamNG**, tabs **Roads** and **Traffic**.
 
-- **Road network:** your visible roads stay normal meshes. The tool exports invisible `DecalRoad` objects (`road_invisible`) along the centre lines, which BeamNG uses for AI, traffic and navigation.
+- **Road network:** your visible roads stay normal meshes. The tool exports invisible `DecalRoad` objects (`road_invisible`) along the centre lines, or `map.json` entries for bridges and maps without terrain. BeamNG uses them for AI, traffic and navigation.
   - *Road Architect / any road object:* select it, press "Mark selected as BeamNG road" (the centre line is read from the Road Architect spline via reflection; if that fails, use child points).
+  - *3D road models:* select them and press the same button. The road network is found in the model.
   - *Own centre line:* "Create road from points".
   - *Modular 3D pieces:* "Add road piece" creates connectors at both ends; add more connectors for T-junctions and crossings. Touching connectors are joined automatically.
 - **Traffic lights:** "Create traffic intersection" places 4 lights (2 phases) with pole, head and three emissive lamps. Timings (green/yellow/all-red) are on the intersection object. Logic is exported to `signals.json` (controller type `lightsBasic`); the red/yellow/green lamp objects are switched in game by a small Lua extension shipped in the ZIP (`scripts/` and `lua/`). For your own models assign the lamp objects on the Traffic Light component.
@@ -217,8 +225,8 @@ Open **Tools > Unity to BeamNG**, tabs **Roads** and **Traffic**.
 ## Guide: roads, intersections, traffic lights, AI traffic
 
 1. **Road network (needed for AI).** Your visible road stays a normal mesh. For every road press *Roads > Find Road Architect roads in scene* (or select the road and *Mark selected as BeamNG road*). Every road becomes an invisible DecalRoad (the AI navigation graph).
-2. **Intersections.** Roads that end at the same point (within 0.75 m) are joined automatically. At a 4-way crossing let all arms end in the middle of the crossing; for a T-junction end the side road exactly on a point of the main road (split the main road there so both halves also end at that point).
+2. **Intersections.** Road ends that are close together, ends that touch the side of another road (T-junction) and roads that cross at the same height are connected automatically. Bridges stay separate. Check the result with *Show road network preview*.
 3. **Traffic lights.** *Traffic > Create traffic intersection*: move the whole object to the crossing, then move each light next to the stop line of its arm. The blue arrow of a light must point in the driving direction of the cars it controls. Lights with the same *phase* number are green together (0 and 1 alternate). Times are on the intersection object.
 4. **Own models for lights.** Disable the simple poles and assign the red/yellow/green lamp objects on each *BeamNG/Traffic Light* (emissive materials).
-5. **AI traffic does not move?** Spawn only a few cars (3-5) and not all at one spot; make sure the roads form one connected network (no gaps > 0.75 m) and are not tiny pieces; check in the World Editor (F11) that the DecalRoads exist under `Roads`.
+5. **AI traffic does not move?** Spawn only a few cars (3-5) and not all at one spot; make sure the roads form one connected network (use the preview in the Roads tab).
 6. **Transparent signs.** Use a PNG with a transparent background and set the Unity material to Transparent/Cutout. The tool exports the alpha as a separate opacity map.

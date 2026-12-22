@@ -8,7 +8,9 @@ namespace UnityToBeamNG
         /// <summary>The direct children of this object are the road nodes (in child order).</summary>
         ChildPoints,
         /// <summary>Read the centre line from a Road Architect road on the same object (via reflection).</summary>
-        RoadArchitect
+        RoadArchitect,
+        /// <summary>Find the centre line(s) in the 3D model of this object (and the models below it). Whole street networks in one model work too.</summary>
+        MeshSurface
     }
 
     /// <summary>
@@ -20,7 +22,7 @@ namespace UnityToBeamNG
     public class BeamNGRoad : MonoBehaviour
     {
         public BeamNGRoadSource source = BeamNGRoadSource.ChildPoints;
-        [Tooltip("Road width in metres (used for lane detection of the AI).")]
+        [Tooltip("Road width in metres (used for lane detection of the AI). 3D road models and Road Architect roads: the width is measured automatically.")]
         public float width = 8f;
         [Range(0f, 1f)] public float drivability = 1f;
         public bool oneWay = false;

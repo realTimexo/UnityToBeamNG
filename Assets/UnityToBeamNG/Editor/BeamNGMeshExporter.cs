@@ -56,6 +56,9 @@ namespace UnityToBeamNG
             var uv = m.uv;
             bool hasN = nrm != null && nrm.Length == verts.Length;
             bool hasUV = uv != null && uv.Length == verts.Length;
+            var subTris = new int[m.subMeshCount][];
+            for (int s = 0; s < subTris.Length; s++) subTris[s] = m.GetTopology(s) == MeshTopology.Triangles ? m.GetTriangles(s) : null;
+            if (hasUV && tiling != null) uv = BakeTiling(ref verts, ref nrm, uv, ref cols, hasN, hasC, subTris, tiling);
 
             w.WriteLine("<geometry id=\"" + id + "-geom\" name=\"" + id + "\"><mesh>");
             w.Write("<source id=\"" + id + "-pos\"><float_array id=\"" + id + "-pos-arr\" count=\"" + verts.Length * 3 + "\">");
@@ -71,18 +74,7 @@ namespace UnityToBeamNG
             if (hasUV)
             {
                 w.Write("<source id=\"" + id + "-uv\"><float_array id=\"" + id + "-uv-arr\" count=\"" + uv.Length * 2 + "\">");
-                var vertTiling = new int[verts.Length];
-                for (int i = 0; i < vertTiling.Length; i++) vertTiling[i] = -1;
-                if (tiling != null)
-                    for (int sm = 0; sm < m.subMeshCount && sm < tiling.Length; sm++)
-                        foreach (var idx in m.GetIndices(sm)) if (vertTiling[idx] < 0) vertTiling[idx] = sm;
-                for (int i = 0; i < uv.Length; i++)
-                {
-                    var v = uv[i];
-                    int sm = vertTiling[i];
-                    if (tiling != null && sm >= 0) { var tl = tiling[sm]; v = new Vector2(v.x * tl.x + tl.z, v.y * tl.y + tl.w); }
-                    w.Write(F(v.x)); w.Write(' '); w.Write(F(v.y)); w.Write(' ');
-                }
+                foreach (var v in uv) { w.Write(F(v.x)); w.Write(' '); w.Write(F(v.y)); w.Write(' '); }
                 w.WriteLine("</float_array><technique_common><accessor source=\"#" + id + "-uv-arr\" count=\"" + uv.Length + "\" stride=\"2\"><param name=\"S\" type=\"float\"/><param name=\"T\" type=\"float\"/></accessor></technique_common></source>");
             }
             if (hasC)
@@ -95,12 +87,12 @@ namespace UnityToBeamNG
 
             for (int s = 0; s < m.subMeshCount; s++)
             {
-                if (m.GetTopology(s) != MeshTopology.Triangles)
+                if (subTris[s] == null)
                 {
                     r.Add(ReportStatus.WARNING, "Mesh", $"'{name}': submesh {s} is not triangle topology and is skipped.");
                     continue;
                 }
-                var tris = m.GetTriangles(s);
+                var tris = subTris[s];
                 w.Write("<triangles material=\"" + matSymbols[s] + "-material\" count=\"" + tris.Length / 3 + "\">");
                 w.Write("<input semantic=\"VERTEX\" source=\"#" + id + "-vtx\" offset=\"0\"/>");
                 if (hasN) w.Write("<input semantic=\"NORMAL\" source=\"#" + id + "-nrm\" offset=\"0\"/>");
@@ -114,6 +106,39 @@ namespace UnityToBeamNG
             w.WriteLine("</mesh></geometry>");
         }
 
+        /// <summary>Applies the texture tiling of every material to the UVs. A vertex used by materials with different tiling is copied, otherwise one of them would be stretched.</summary>
+        static Vector2[] BakeTiling(ref Vector3[] verts, ref Vector3[] nrm, Vector2[] uv, ref Color[] cols, bool hasN, bool hasC, int[][] tris, Vector4[] tiling)
+        {
+            int n = uv.Length; var owner = new int[n]; for (int i = 0; i < n; i++) owner[i] = -1;
+            var copyOf = new List<int>(); var copyTiling = new List<int>(); var copies = new Dictionary<long, int>();
+            for (int s = 0; s < tris.Length && s < tiling.Length; s++)
+            {
+                var t = tris[s]; if (t == null) continue;
+                for (int i = 0; i < t.Length; i++)
+                {
+                    int v = t[i];
+                    if (owner[v] < 0) owner[v] = s;
+                    if (owner[v] == s || tiling[owner[v]] == tiling[s]) continue;
+                    long key = ((long)v << 32) | (uint)s; int c;
+                    if (!copies.TryGetValue(key, out c)) { c = n + copyOf.Count; copies[key] = c; copyOf.Add(v); copyTiling.Add(s); }
+                    t[i] = c;
+                }
+            }
+            var res = new Vector2[n + copyOf.Count];
+            for (int i = 0; i < res.Length; i++)
+            {
+                var v = i < n ? uv[i] : uv[copyOf[i - n]]; int s = i < n ? owner[i] : copyTiling[i - n];
+                if (s >= 0) { var tl = tiling[s]; v = new Vector2(v.x * tl.x + tl.z, v.y * tl.y + tl.w); }
+                res[i] = v;
+            }
+            if (copyOf.Count > 0)
+            {
+                System.Array.Resize(ref verts, res.Length); if (hasN) System.Array.Resize(ref nrm, res.Length); if (hasC) System.Array.Resize(ref cols, res.Length);
+                for (int i = 0; i < copyOf.Count; i++) { verts[n + i] = verts[copyOf[i]]; if (hasN) nrm[n + i] = nrm[copyOf[i]]; if (hasC) cols[n + i] = cols[copyOf[i]]; }
+            }
+            return res;
+        }
+
         public static void Write(TextWriter w, Mesh m, string name, string[] matSymbols, BeamNGExportReport r, Vector4[] tiling = null, Vector3? mirror = null, ShapeOptions opt = null)
         {
             var id = BeamNGEditorUtilities.NodeName(name);
@@ -121,7 +146,9 @@ namespace UnityToBeamNG
             var nodeName = (opt != null && opt.LodPixels > 0) ? BeamNGEditorUtilities.SafeId(name) + "_a" + opt.LodPixels : id;
             // Torque reads trailing digits of a mesh node name as its detail size (pixels): "ID1012" would only be visible at 1012 px
             // on screen, i.e. practically never. (SketchUp models are named like that.)
-            if (nodeName.Length > 0 && char.IsDigit(nodeName[nodeName.Length - 1])) nodeName += "_m";
+            // Not for the detail level names we write on purpose ("..._a60"): with a suffix the game does not see the size and shows the
+            // simplified distance model up close (missing curbs, stretched wall textures).
+            if (!(opt != null && opt.LodPixels > 0) && nodeName.Length > 0 && char.IsDigit(nodeName[nodeName.Length - 1])) nodeName += "_m";
             w.WriteLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
             w.WriteLine("<COLLADA xmlns=\"http://www.collada.org/2005/11/COLLADASchema\" version=\"1.4.1\">");
             w.WriteLine("<asset><contributor><authoring_tool>Unity to BeamNG</authoring_tool></contributor><unit name=\"meter\" meter=\"1\"/><up_axis>Z_UP</up_axis></asset>");
@@ -195,6 +222,13 @@ namespace UnityToBeamNG
             }
         }
 
+        public static bool IsDrivable(MeshInstance inst)
+        {
+            if (BeamNGRoadModels.IsRoadName(inst.Renderer.name) || inst.Renderer.GetComponentInParent<BeamNGRoad>() != null) return true;
+            if (inst.Materials != null) foreach (var m in inst.Materials) if (m != null && BeamNGRoadModels.IsRoadName(m.name)) return true;
+            return false;
+        }
+
         public const int MaxVertsPerShape = 60000;
 
         /// <summary>Splits a mesh with more than MaxVertsPerShape vertices into parts (one material/submesh each) so that no single shape exceeds 16-bit vertex indices.</summary>
@@ -265,17 +299,29 @@ namespace UnityToBeamNG
         /// <summary>Exports all meshes as DAE (deduplicated) and returns the TSStatic lines.</summary>
         public static List<string> ExportAll(BeamNGExportContext c, ScanResult scan, BeamNGMaterialRegistry reg, ExportManifest manifest)
         {
+            var colCache = new Dictionary<string, Mesh>(); var lodCache = new Dictionary<int, Mesh>();
+            var splitMeshes = new List<Mesh>();
+            try { return ExportAll(c, scan, reg, manifest, colCache, lodCache, splitMeshes); }
+            finally
+            {
+                foreach (var cm in colCache.Values) if (cm != null) Object.DestroyImmediate(cm);
+                foreach (var lm in lodCache.Values) if (lm != null) Object.DestroyImmediate(lm);
+                foreach (var sm0 in splitMeshes) if (sm0 != null) Object.DestroyImmediate(sm0);
+            }
+        }
+
+        static List<string> ExportAll(BeamNGExportContext c, ScanResult scan, BeamNGMaterialRegistry reg, ExportManifest manifest,
+            Dictionary<string, Mesh> colCache, Dictionary<int, Mesh> lodCache, List<Mesh> splitMeshes)
+        {
             var lines = new List<string>();
             var files = new Dictionary<string, string>();
-            int counter = 0, instanceNo = 0, autoLods = 0;
-            var colCache = new Dictionary<int, Mesh>(); var lodCache = new Dictionary<int, Mesh>();
-            var splitMeshes = new List<Mesh>();
+            int counter = 0, instanceNo = 0, autoLods = 0, exactCol = 0;
             var meshList = ExpandBig(c, scan.Meshes, splitMeshes);
 
             for (int i = 0; i < meshList.Count; i++)
             {
                 var inst = meshList[i];
-                if (i % 16 == 0 && c.Cancelled("Mesh " + (i + 1) + "/" + meshList.Count + ": " + inst.Path, 0.45f + 0.35f * i / meshList.Count)) return null;
+                if (c.Cancelled("Mesh " + (i + 1) + "/" + meshList.Count + ": " + inst.Path, 0.45f + 0.35f * i / meshList.Count)) return null;
 
                 var syms = MaterialSymbols(inst.Mesh, inst.Materials, reg);
                 var tiling = new Vector4[inst.Mesh.subMeshCount];
@@ -292,24 +338,35 @@ namespace UnityToBeamNG
                 var mirror = new Vector3(ls0.x < 0f ? -1f : 1f, ls0.y < 0f ? -1f : 1f, ls0.z < 0f ? -1f : 1f);
                 bool simpl = inst.Collision == BeamNGCollisionMode.Simplified;
                 Mesh colSrc = null;
-                if (simpl && !colCache.TryGetValue(inst.Mesh.GetInstanceID(), out colSrc))
+                var ab = new Vector3(Mathf.Abs(ls0.x), Mathf.Abs(ls0.y), Mathf.Abs(ls0.z));
+                float worldDiag = Vector3.Scale(inst.Mesh.bounds.size, ab).magnitude, maxScale = Mathf.Max(ab.x, Mathf.Max(ab.y, ab.z), 1e-6f);
+                // a simplified collision may be off by a few centimetres (small objects) up to 2 % of the size; big objects and roads stay exact
+                float tolerance = Mathf.Clamp(0.02f * worldDiag, 0.05f, 0.35f) / maxScale;
+                bool drivable = worldDiag > 60f || IsDrivable(inst);
+                string colKey = inst.Mesh.GetInstanceID() + "|" + tolerance.ToString("F4", CultureInfo.InvariantCulture);
+                if (simpl && !drivable && !colCache.TryGetValue(colKey, out colSrc))
                 {
-                    colSrc = BeamNGMeshSimplifier.Simplify(inst.Mesh, 0.1f, false);
-                    colCache[inst.Mesh.GetInstanceID()] = colSrc;
+                    colSrc = BeamNGMeshSimplifier.Simplify(inst.Mesh, 0.1f, false, tolerance);
+                    colCache[colKey] = colSrc;
                 }
-                if (simpl && colSrc == null) inst.Collision = BeamNGCollisionMode.VisibleMesh;   // could not be simplified: keep exact collision
+                if (simpl && colSrc == null) { inst.Collision = BeamNGCollisionMode.VisibleMesh; exactCol++; }   // could not be simplified well enough: keep exact collision
                 simpl = inst.Collision == BeamNGCollisionMode.Simplified;
                 Mesh lodMesh = null;
-                if (c.Settings.autoLod && BeamNGMeshSimplifier.TriangleCount(inst.Mesh) >= c.Settings.autoLodMinTris && !(inst.Renderer is SkinnedMeshRenderer))
+                if (c.Settings.autoLod && worldDiag < 100f && BeamNGMeshSimplifier.TriangleCount(inst.Mesh) >= c.Settings.autoLodMinTris && !(inst.Renderer is SkinnedMeshRenderer))
                 {
                     if (!lodCache.TryGetValue(inst.Mesh.GetInstanceID(), out lodMesh))
                     {
-                        lodMesh = BeamNGMeshSimplifier.Simplify(inst.Mesh, 0.25f, true);
+                        // only use a distance model that still looks like the original (all parts present, textures not stretched)
+                        foreach (var ratio in new[] { 0.25f, 0.5f })
+                        {
+                            lodMesh = BeamNGMeshSimplifier.Simplify(inst.Mesh, ratio, true);
+                            if (lodMesh == null || BeamNGMeshSimplifier.LooksLike(inst.Mesh, lodMesh)) break;
+                            Object.DestroyImmediate(lodMesh); lodMesh = null;
+                        }
                         lodCache[inst.Mesh.GetInstanceID()] = lodMesh;
-                        if (lodMesh != null) c.Report.Exported += 0;
                     }
                 }
-                var key = inst.Mesh.GetInstanceID() + "|" + string.Join(",", syms) + "|" + tileSig + "|" + mirror + "|" + (simpl ? "c" : "-") + (lodMesh != null ? "l" : "-");
+                var key = inst.Mesh.GetInstanceID() + "|" + string.Join(",", syms) + "|" + tileSig + "|" + mirror + "|" + (simpl ? "c" + colKey : "-") + (lodMesh != null ? "l" : "-");
                 string rel;
                 if (!files.TryGetValue(key, out rel))
                 {
@@ -368,12 +425,10 @@ namespace UnityToBeamNG
                 });
             }
 
-            foreach (var cm in colCache.Values) if (cm != null) Object.DestroyImmediate(cm);
-            foreach (var lm in lodCache.Values) if (lm != null) Object.DestroyImmediate(lm);
-            foreach (var sm0 in splitMeshes) if (sm0 != null) Object.DestroyImmediate(sm0);
             c.Report.Exported += lines.Count;
             c.Report.Add(ReportStatus.PASS, "Mesh", $"{files.Count} unique mesh(es) written as .dae, {lines.Count} TSStatic object(s).");
             if (autoLods > 0) c.Report.Add(ReportStatus.PASS, "Performance", $"{autoLods} heavy mesh file(s) got an extra simplified distance detail level (lower triangle count when far away).");
+            if (exactCol > 0) c.Report.Add(ReportStatus.PASS, "Performance", $"{exactCol} heavy object(s) keep their exact collision (roads, large objects, or a simplified shape would not fit).");
             if (scan.SkippedLod > 0) c.Report.Add(ReportStatus.PASS, "Mesh", $"{scan.SkippedLod} LOD 1+ renderer(s) skipped (only LOD0 exported).");
             if (scan.MirroredObjects > 0) c.Report.Add(ReportStatus.PASS, "Mesh", $"{scan.MirroredObjects} object(s) with negative scale: mirroring baked into the mesh (BeamNG does not render negative scale).");
             return lines;

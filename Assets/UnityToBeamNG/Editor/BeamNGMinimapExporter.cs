@@ -83,6 +83,7 @@ namespace UnityToBeamNG
             float maxFoot = res.Side * 0.25f;
             foreach (var m in scan.Meshes)
             {
+                if (BeamNGMeshExporter.IsDrivable(m)) continue;   // roads are no buildings
                 var bb = m.Renderer.bounds;
                 if (bb.size.y < 2.5f || bb.size.x > maxFoot || bb.size.z > maxFoot) continue;
                 FillRect(buf, N, res, bb.min.x, bb.min.z, bb.max.x, bb.max.z, new Color32(86, 90, 100, 255), new Color32(36, 38, 44, 255));
@@ -92,7 +93,7 @@ namespace UnityToBeamNG
             // ----- roads (the same centre lines that become the DecalRoad network) -----
             foreach (var road in c.RoadPaths)
             {
-                if (!c.Settings.minimapRoads) break;
+                if (!s.minimapRoads) break;
                 if (road.Points.Count < 2) continue;
                 float halfPx = Mathf.Max(1.5f, road.Width * 0.5f / res.Side * N);
                 for (int pass = 0; pass < 2; pass++)
@@ -129,8 +130,7 @@ namespace UnityToBeamNG
             c.Require(MinimapResult.File);
 
             r.Add(ReportStatus.PASS, "Minimap", $"minimap/terrain.png ({N}x{N}) written: terrain colours, {c.RoadPaths.Count} road(s), {buildings} building footprint(s), {(veg != null ? veg.TreeXZ.Count : 0):N0} tree(s). info.json: size [{res.Side:F0},{res.Side:F0}], offset [{res.OffsetBeam.x:F0},{res.OffsetBeam.y:F0}].");
-            if (c.RoadPaths.Count == 0) r.Add(ReportStatus.WARNING, "Minimap", "No roads in the road network (BeamNG draws the roads on the minimap itself, from the DecalRoads): no BeamNGRoad / BeamNGRoadPiece / Road Architect road was found. Roads only appear if they are marked in the Roads tab.", "Roads tab -> mark your roads.");
-            r.Add(ReportStatus.WARNING, "Minimap", "Minimap follows the info.json docs (minimap: file/size/offset). The offset is assumed to be the TOP-LEFT corner in world units; not yet verified in game.", "Open the map screen in BeamNG: if the image is shifted/flipped, send a screenshot.");
+            if (c.RoadPaths.Count == 0) r.Add(ReportStatus.WARNING, "Minimap", "No roads in the road network: BeamNG draws no roads on the minimap and there is no traffic.", "Roads tab -> mark your roads.");
             return res;
         }
 

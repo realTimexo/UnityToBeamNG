@@ -7,7 +7,7 @@ namespace UnityToBeamNG
 {
     public class UnityToBeamNGWindow : EditorWindow
     {
-        public const string ToolVersion = "0.4.3";
+        public const string ToolVersion = "0.5.0";
         public const string RepoUrl = "https://github.com/realTimexo/UnityToBeamNG";
         public const string ReleasesUrl = "https://github.com/realTimexo/UnityToBeamNG/releases";
         public const string IssuesUrl = "https://github.com/realTimexo/UnityToBeamNG/issues";
@@ -98,6 +98,25 @@ namespace UnityToBeamNG
             EditorGUILayout.HelpBox("Empty = a screenshot taken at the spawn point is used. An own image is cropped to 16:9 (1280x720).", MessageType.None);
 
             EditorGUILayout.BeginHorizontal();
+            s.modIconPath = EditorGUILayout.TextField("Mod icon (optional)", s.modIconPath);
+            if (GUILayout.Button("...", GUILayout.Width(30)))
+            {
+                var ic = EditorUtility.OpenFilePanel("Mod icon", s.modIconPath, "png,jpg,jpeg");
+                if (!string.IsNullOrEmpty(ic)) s.modIconPath = ic;
+            }
+            if (GUILayout.Button("x", GUILayout.Width(22))) s.modIconPath = "";
+            EditorGUILayout.EndHorizontal();
+            if (!string.IsNullOrEmpty(s.modIconPath) && !File.Exists(s.modIconPath)) EditorGUILayout.HelpBox("This image does not exist.", MessageType.Error);
+            else EditorGUILayout.HelpBox("Shown in BeamNG's mod list next to the map name and the description. Best is a square image (512x512); other images are cropped to the middle. Empty = the preview image.", MessageType.None);
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Default license plate", EditorStyles.boldLabel);
+            s.licensePlateStyle = (BeamNGPlateStyle)EditorGUILayout.IntPopup("Plate design", (int)s.licensePlateStyle, new[] { "BeamNG default", "German / EU", "Plain white" }, new[] { 0, 1, 2 });
+            s.licensePlateText = EditorGUILayout.TextField("Plate text", s.licensePlateText);
+            EditorGUILayout.HelpBox("Vehicles get this plate on your map unless the player set an own text. # = random digit, @ = random letter, for example K @@ ### (up to " + BeamNGModInfo.MaxPlateLength + " characters). Empty text = random plates in the chosen design.", MessageType.None);
+            EditorGUILayout.Space();
+
+            EditorGUILayout.BeginHorizontal();
             s.exportDirectory = EditorGUILayout.TextField("Export folder", s.exportDirectory);
             if (GUILayout.Button("...", GUILayout.Width(30)))
             {
@@ -165,15 +184,22 @@ namespace UnityToBeamNG
         {
             EditorGUILayout.HelpBox(
                 "Your visible roads stay normal meshes. For AI, traffic and navigation BeamNG needs a road network: it is exported as invisible DecalRoads along your road centre lines.\n\n" +
-                "1) Road Architect (or any road object): select the road object and press 'Mark selected as BeamNG road'.\n" +
-                "2) Own centre line: 'Create road from points' - move the child points along your road.\n" +
-                "3) Modular 3D road pieces: select a piece and press 'Add road piece': 2 connectors are created at its ends (blue arrow points OUT). " +
-                "For crossings/T-junctions add more connectors and move them to the arms. Pieces whose connectors touch are linked automatically.", MessageType.Info);
+                "1) Road Architect: the roads are found automatically at export.\n" +
+                "2) 3D road models (single pieces or a whole street network in one model): select them, or the object that contains them, and press 'Mark selected as BeamNG road'. " +
+                "The centre lines, the width and the junctions are found in the model. Curbs, sidewalks, rails and signs are left out by their object or material names.\n" +
+                "3) Own centre line: 'Create road from points', then move the child points along your road.\n" +
+                "4) Road piece with connectors: only needed if a model is not recognised correctly. 2 connectors are created at its ends (blue arrow points OUT); add more for crossings.\n\n" +
+                "Roads that touch or cross at the same height are connected automatically. Use the preview to check the result.", MessageType.Info);
             if (GUILayout.Button("Find Road Architect roads in scene (automatic)", GUILayout.Height(28)))
                 EditorUtility.DisplayDialog("Roads", BeamNGRoadTools.FindRoadArchitectRoads() + " road(s) marked.", "OK");
-            if (GUILayout.Button("Mark selected as BeamNG road (Road Architect / own object)", GUILayout.Height(24)))
+            if (GUILayout.Button("Mark selected as BeamNG road (Road Architect / 3D road models)", GUILayout.Height(24)))
                 EditorUtility.DisplayDialog("Roads", BeamNGRoadTools.AddRoadToSelection() + " road(s) marked.", "OK");
             if (GUILayout.Button("Create road from points", GUILayout.Height(24))) BeamNGRoadTools.CreateRoadFromPoints();
+            s.autoRoadModels = EditorGUILayout.ToggleLeft("If no road is marked: find 3D road models by their names (road, street, asphalt, ...)", s.autoRoadModels);
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("Show road network preview in the Scene view", GUILayout.Height(28))) EditorUtility.DisplayDialog("Road network", BeamNGRoadTools.ShowPreview(s.autoRoadModels), "OK");
+            using (new EditorGUI.DisabledScope(!BeamNGRoadTools.PreviewVisible)) if (GUILayout.Button("Hide", GUILayout.Height(28), GUILayout.Width(60))) BeamNGRoadTools.HidePreview();
+            EditorGUILayout.EndHorizontal();
             EditorGUILayout.Space();
             if (GUILayout.Button("Add road piece (selected model)", GUILayout.Height(24))) BeamNGRoadTools.AddPieceToSelection();
             if (GUILayout.Button("Add connector to selected road piece", GUILayout.Height(24))) BeamNGRoadTools.AddConnectorToSelectedPiece();
@@ -210,7 +236,7 @@ namespace UnityToBeamNG
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Speed limit signs", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox("Place the sign next to the road; the blue arrow points in the driving direction it is valid for. Select the sign to set the limit and the unit (km/h or mph). The simple model can be deleted and replaced by your own 3D model (the logic sits on the root object). The limit is applied to the road in front of the sign (AI and the game's speed limit).", MessageType.Info);
-            if (GUILayout.Button("Check selected objects (why is it missing in the game?)", GUILayout.Height(22))) BeamNGRoadTools.CheckSelected();
+            if (GUILayout.Button("Check selected objects", GUILayout.Height(22))) BeamNGRoadTools.CheckSelected();
             if (GUILayout.Button("Create speed zone (select 2 road nodes first, then press)", GUILayout.Height(24))) BeamNGRoadTools.CreateSpeedZone();
             EditorGUILayout.LabelField("In scene: " + FindObjectsByType<BeamNGSpeedZone>(FindObjectsSortMode.None).Length + " speed zone(s)");
             if (GUILayout.Button("Make selected objects speed signs (your own models)", GUILayout.Height(24)))
@@ -337,7 +363,7 @@ namespace UnityToBeamNG
             s.autoLod = EditorGUILayout.ToggleLeft("Automatic distance detail level (LOD) for heavy meshes", s.autoLod);
             using (new EditorGUI.DisabledScope(!s.autoLod))
                 s.autoLodMinTris = EditorGUILayout.IntSlider("LOD for meshes above (triangles)", s.autoLodMinTris, 500, 50000);
-            EditorGUILayout.HelpBox("Smart collision keeps exact collision for light objects (roads, curbs, small props) and replaces the collision of heavy objects (e.g. detailed buildings) by a simplified copy. Objects with a manual 'BeamNG/Collision Settings' are never changed. If something should be solid in a different way, set its Collision Settings. Automatic LOD adds a simplified mesh that BeamNG shows from far away. Both are experimental: if an object looks wrong or has no collision, turn the option off and tell me.", MessageType.None);
+            EditorGUILayout.HelpBox("Smart collision keeps exact collision for roads, large objects and light objects (curbs, small props) and replaces the collision of heavy objects (e.g. detailed buildings) by a simplified copy. Objects with a manual 'BeamNG/Collision Settings' are never changed. If something should be solid in a different way, set its Collision Settings. Automatic LOD adds a simplified mesh that BeamNG shows from far away. Both are experimental: if an object looks wrong or has no collision, turn the option off and report it on GitHub.", MessageType.None);
             EditorGUILayout.HelpBox("Can be overridden per object with the 'BeamNG/Collision Settings' component (collision: Auto/None/VisibleMesh/Bounds, exclude object).", MessageType.None);
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Not implemented yet", EditorStyles.boldLabel);
@@ -375,7 +401,7 @@ namespace UnityToBeamNG
             if (GUILayout.Button("Buy me a coffee (Gumroad)")) Application.OpenURL(DonateGumroad);
             if (GUILayout.Button("Donate via PayPal")) Application.OpenURL(DonatePayPal);
             EditorGUILayout.EndHorizontal();
-            EditorGUILayout.HelpBox("If you show this tool or maps made with it on social media, please link to [link to site].", MessageType.None);
+            EditorGUILayout.HelpBox("If you show this tool or maps made with it on social media, please link to " + RepoUrl + ".", MessageType.None);
         }
 
         void Buttons()

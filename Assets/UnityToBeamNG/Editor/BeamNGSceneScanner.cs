@@ -92,7 +92,7 @@ namespace UnityToBeamNG
                 if (mf == null || mf.sharedMesh == null)
                 {
                     res.InvalidMeshes++;
-                    r.Add(ReportStatus.ERROR, "Mesh", $"'{path}': MeshRenderer without a mesh.", "Assign a MeshFilter/mesh or remove the renderer.");
+                    r.Add(ReportStatus.WARNING, "Mesh", $"'{path}': MeshRenderer without a mesh, skipped.", "Assign a MeshFilter/mesh or remove the renderer.");
                     continue;
                 }
                 var mesh = mf.sharedMesh;
