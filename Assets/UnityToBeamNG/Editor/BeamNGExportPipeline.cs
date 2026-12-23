@@ -26,7 +26,7 @@ namespace UnityToBeamNG
     [Serializable]
     public class ExportManifest
     {
-        public string tool = "Unity to BeamNG 0.5.0";
+        public string tool = "Unity to BeamNG 0.6.0";
         public string unityVersion;
         public string levelName;
         public string mapName;
@@ -99,6 +99,7 @@ namespace UnityToBeamNG
 
                 var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                 var finalDir = Path.Combine(s.exportDirectory, s.levelName + "_" + stamp);
+                for (int k = 2; Directory.Exists(finalDir) || File.Exists(finalDir + ".zip"); k++) finalDir = Path.Combine(s.exportDirectory, s.levelName + "_" + stamp + "_" + k);
                 tmp = Path.Combine(s.exportDirectory, ".tmp_" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 ctx.Root = tmp;
                 ctx.LevelDir = Path.Combine(tmp, "levels", s.levelName);
@@ -114,10 +115,9 @@ namespace UnityToBeamNG
                 ctx.Poll("Roads", 0.06f);
                 ctx.RoadPaths = BeamNGRoadExporter.Collect(r, s.autoRoadModels, what => ctx.Poll("Roads: " + what, 0.07f));
                 GroundCache = s.exportTerrain ? scan.Terrains : new List<Terrain>();
-                ctx.RoadLines = BeamNGRoadExporter.BuildLines(ctx.RoadPaths, ctx, GroundCache.Count > 0 ? Ground : (Func<Vector3, float?>)null);
+                ctx.RoadLines = BeamNGRoadExporter.BuildLines(BeamNGSpeedSignExporter.Apply(ctx), ctx, GroundCache.Count > 0 ? Ground : (Func<Vector3, float?>)null);
                 ctx.Poll("Traffic", 0.09f);
                 BeamNGSignalExporter.Export(ctx);
-                BeamNGSpeedSignExporter.Export(ctx);
                 BeamNGSpeedSignExporter.WriteMapJson(ctx);
 
                 TerrainResult terrain = null;
@@ -152,7 +152,8 @@ namespace UnityToBeamNG
 
                 if (ctx.Cancelled("Writing level files", 0.88f)) return Abort(r, tmp);
                 var spawns = BeamNGLevelBuilder.ResolveSpawns(ctx, scan);
-                BeamNGLevelBuilder.Build(ctx, scan, terrain, staticLines, spawns, veg, mini, waterLines);
+                var sky = BeamNGSkyExporter.Export(ctx);
+                BeamNGLevelBuilder.Build(ctx, scan, terrain, staticLines, spawns, veg, mini, waterLines, sky);
                 BeamNGModInfo.WriteModInfo(ctx);
                 BeamNGModInfo.WriteLicensePlate(ctx);
 

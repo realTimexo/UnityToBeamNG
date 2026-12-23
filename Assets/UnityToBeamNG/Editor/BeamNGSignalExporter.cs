@@ -56,6 +56,25 @@ namespace UnityToBeamNG
             if (found) snapped++; else notSnapped++;
         }
 
+        /// <summary>Middle of the visible model (many maps have all pivots at the origin), or the position of an empty object.</summary>
+        public static Vector3 Center(Transform t)
+        {
+            bool any = false; var b = new Bounds();
+            foreach (var r in t.GetComponentsInChildren<Renderer>()) { if (any) b.Encapsulate(r.bounds); else { b = r.bounds; any = true; } }
+            return any ? new Vector3(b.center.x, b.min.y, b.center.z) : t.position;
+        }
+
+        /// <summary>A sign stands on the right of the traffic it is for (left-hand traffic: on the left).</summary>
+        public static Vector3 DirectionFromSide(BeamNGExportContext c, Vector3 pos, Vector3 fallback)
+        {
+            Vector3 q, tan; int a = snapped, b = notSnapped;
+            SnapToRoad(c, pos, fallback, out q, out tan); bool found = snapped > a; snapped = a; notSnapped = b;
+            var side = pos - q; side.y = 0f;
+            if (!found || side.sqrMagnitude < 0.25f) return fallback;
+            float right = Vector3.Dot(side, Vector3.Cross(Vector3.up, tan));
+            return (right > 0f) != c.Settings.driveOnLeft ? tan : -tan;
+        }
+
         public static void Export(BeamNGExportContext c)
         {
             snapped = 0; notSnapped = 0;
@@ -130,28 +149,36 @@ namespace UnityToBeamNG
                     r.Add(ReportStatus.WARNING, "Traffic", $"Traffic light '{l.name}' is not below a BeamNGTrafficIntersection and is ignored.", "Move it below an intersection object.");
 
             // ----- stop signs (controller type "signStop", state "basicStop", sequenceId 0 - per the signals.json docs) -----
-            int stopCtrl = 0, signCount = 0;
+            int stopCtrl = 0, yieldCtrl = 0, signCount = 0, yieldCount = 0;
             var signs = new List<BeamNGTrafficSign>(Object.FindObjectsByType<BeamNGTrafficSign>(FindObjectsSortMode.None));
             signs.Sort((a, b) => string.CompareOrdinal(BeamNGEditorUtilities.HierarchyPath(a.transform), BeamNGEditorUtilities.HierarchyPath(b.transform)));
             foreach (var sg in signs)
             {
                 if (!sg.gameObject.activeInHierarchy || !sg.exportEnabled) continue;
-                if (stopCtrl == 0)
+                // BeamNG 0.41 has no yield state in settings/trafficSignals.json and its AI ignores the "yield" action:
+                // a yield sign uses the stop state as well (stop briefly, let the others pass, drive on)
+                bool yields = sg.type == BeamNGSignType.Yield;
+                int ctrl = yields ? yieldCtrl : stopCtrl;
+                if (ctrl == 0)
                 {
-                    stopCtrl = id++;
-                    controllers.Add(new JsonObj().Num("id", stopCtrl).Str("name", "stop").Str("type", "signStop").Bool("isSimple", true)
+                    ctrl = id++; if (yields) yieldCtrl = ctrl; else stopCtrl = ctrl;
+                    controllers.Add(new JsonObj().Num("id", ctrl).Str("name", yields ? "yield" : "stop").Str("type", "signStop").Bool("isSimple", true)
                         .Raw("states", "[" + new JsonObj().Str("state", "basicStop") + "]").ToString());
                 }
-                string sname = "stop_" + BeamNGEditorUtilities.SafeId(sg.name); int sn2 = 2; string sbase = sname;
+                string sname = (yields ? "yield_" : "stop_") + BeamNGEditorUtilities.SafeId(sg.name); int sn2 = 2; string sbase = sname;
                 while (!usedNames.Add(sname)) sname = sbase + "_" + (sn2++);
                 var sf = sg.transform.forward; sf.y = 0f; if (sf.sqrMagnitude < 1e-6f) sf = Vector3.forward; sf.Normalize();
-                Vector3 sp1, sf1; SnapToRoad(c, sg.transform.position, sf, out sp1, out sf1);
+                var signPos = sg.transform.position;
+                if (sg.autoDirection) { signPos = Center(sg.transform); sf = DirectionFromSide(c, signPos, sf); }
+                Vector3 sp1, sf1; SnapToRoad(c, signPos, sf, out sp1, out sf1);
                 var spos = BeamNGCoordinateConverter.Position(sp1);
                 var sdir = BeamNGCoordinateConverter.Direction(sf1);
-                instances.Add(new JsonObj().Num("id", id++).Str("name", sname).Num("controllerId", stopCtrl).Num("sequenceId", 0)
-                    .Arr("pos", spos.x, spos.y, spos.z).Arr("dir", sdir.x, sdir.y, sdir.z).Str("group", "stop_signs").Bool("startDisabled", false).ToString());
-                signCount++;
+                instances.Add(new JsonObj().Num("id", id++).Str("name", sname).Num("controllerId", ctrl).Num("sequenceId", 0)
+                    .Arr("pos", spos.x, spos.y, spos.z).Arr("dir", sdir.x, sdir.y, sdir.z).Str("group", yields ? "yield_signs" : "stop_signs").Bool("startDisabled", false).ToString());
+                if (yields) yieldCount++; else signCount++;
             }
+            if (yieldCount > 0)
+                r.Add(ReportStatus.PASS, "Traffic", $"{yieldCount} yield sign(s) exported (BeamNG has no yield type: its cars stop briefly and give way).");
             if (signCount > 0)
                 r.Add(ReportStatus.PASS, "Traffic", $"{signCount} stop sign(s) exported as signals (the AI stops at them if they are near a road of the road network).");
 

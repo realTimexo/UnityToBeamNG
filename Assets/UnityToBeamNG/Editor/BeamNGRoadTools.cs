@@ -206,6 +206,112 @@ namespace UnityToBeamNG
             Selection.activeGameObject = root;
         }
 
+        /// <summary>Yield sign: pole + triangle (tip down).</summary>
+        public static void CreateYieldSign(bool withVisuals)
+        {
+            var root = new GameObject("BeamNG Yield Sign");
+            Undo.RegisterCreatedObjectUndo(root, "Create yield sign");
+            root.transform.position = Pivot();
+            root.AddComponent<BeamNGTrafficSign>().type = BeamNGSignType.Yield;
+            if (withVisuals)
+            {
+                var pole = LampMaterial("BeamNG_Signal_Dark", new Color(0.08f, 0.08f, 0.08f), false);
+                Part(PrimitiveType.Cylinder, "Pole", root.transform, new Vector3(0f, 1.2f, 0f), new Vector3(0.08f, 1.2f, 0.08f), pole);
+                Triangle("Sign", root.transform, 0.5f, -0.06f, LampMaterial("BeamNG_Sign_Red", new Color(0.8f, 0.05f, 0.05f), false));
+                Triangle("Sign Mark", root.transform, 0.32f, -0.07f, LampMaterial("BeamNG_Sign_White", new Color(0.95f, 0.95f, 0.95f), false));
+            }
+            Selection.activeGameObject = root;
+        }
+
+        static void Triangle(string name, Transform parent, float radius, float z, Material mat)
+        {
+            const string dir = "Assets/UnityToBeamNG_Generated";
+            string file = dir + "/BeamNG_Yield_" + Mathf.RoundToInt(radius * 100f) + ".asset";
+            var m = AssetDatabase.LoadAssetAtPath<Mesh>(file);
+            if (m == null)
+            {
+                var v = new Vector3[6]; var n = new Vector3[6]; var uv = new Vector2[6];
+                for (int i = 0; i < 3; i++)
+                {
+                    float a = (-90f + i * 120f) * Mathf.Deg2Rad;
+                    v[i] = v[i + 3] = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * radius;
+                    n[i] = Vector3.back; n[i + 3] = Vector3.forward; uv[i] = uv[i + 3] = new Vector2(v[i].x, v[i].y);
+                }
+                m = new Mesh { name = "BeamNG_Yield", vertices = v, normals = n, uv = uv, triangles = new[] { 0, 2, 1, 3, 4, 5 } };
+                m.RecalculateBounds();
+                AssetDatabase.CreateAsset(m, file);
+            }
+            var go = new GameObject(name); go.transform.SetParent(parent, false); go.transform.localPosition = new Vector3(0f, 2.5f, z);
+            go.AddComponent<MeshFilter>().sharedMesh = m; go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+        }
+
+        public static void CreateCrossing()
+        {
+            var go = new GameObject("BeamNG Pedestrian Crossing");
+            Undo.RegisterCreatedObjectUndo(go, "Create pedestrian crossing");
+            go.transform.position = Pivot(); go.AddComponent<BeamNGPedestrianCrossing>();
+            Selection.activeGameObject = go;
+        }
+
+        public static int AddCrossingToSelection()
+        {
+            int n = 0;
+            foreach (var go in Selection.gameObjects) if (go.GetComponent<BeamNGPedestrianCrossing>() == null) { Undo.AddComponent<BeamNGPedestrianCrossing>(go); n++; }
+            return n;
+        }
+
+        /// <summary>Own 3D models become stop / yield signs; the driving direction follows from the side of the road.</summary>
+        public static int AddSignToSelection(BeamNGSignType type)
+        {
+            int n = 0;
+            foreach (var go in Selection.gameObjects) if (AddSign(go, type)) n++;
+            return n;
+        }
+
+        static bool AddSign(GameObject go, BeamNGSignType type)
+        {
+            var sg = go.GetComponent<BeamNGTrafficSign>();
+            if (sg != null && sg.type == type) return false;
+            if (sg == null) { sg = Undo.AddComponent<BeamNGTrafficSign>(go); sg.autoDirection = true; } else Undo.RecordObject(sg, "Change sign type");
+            sg.type = type;
+            EditorUtility.SetDirty(sg);
+            return true;
+        }
+
+        static readonly string[] YieldWords = { "yield", "give_way", "giveway", "vorfahrt_gew", "vorfahrtgew" };
+        static readonly string[] StopWords = { "stop_sign", "stopsign", "sign_stop", "stopschild", "stop_schild" };
+        static readonly string[] CrossingWords = { "crosswalk", "zebra", "pedestrian_crossing", "pedestriancrossing", "fussgaengerueberweg", "fußgängerüberweg", "ped_crossing" };
+
+        /// <summary>0 = nothing, 1 = stop sign, 2 = yield sign, 3 = pedestrian crossing.</summary>
+        public static int KindByName(string name)
+        {
+            var n = (name ?? "").ToLowerInvariant().Replace(' ', '_').Replace('-', '_');
+            foreach (var w in YieldWords) if (n.Contains(w)) return 2;
+            foreach (var w in StopWords) if (n.Contains(w)) return 1;
+            if (n.Contains("sign") || n.Contains("schild") || n.Contains("light") || n.Contains("pole")) return 0;   // the sign next to a crossing is not the crossing
+            foreach (var w in CrossingWords) if (n.Contains(w)) return 3;
+            return 0;
+        }
+
+        public static void FindSignsByName(out int stops, out int yields, out int crossings)
+        {
+            stops = yields = crossings = 0;
+            foreach (var mr in Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            {
+                if (!mr.gameObject.activeInHierarchy) continue;
+                // the topmost object with such a name is the sign (its pole and plate are often separate parts)
+                Transform hit = null; int kind = 0;
+                for (var t = mr.transform; t != null; t = t.parent)
+                {
+                    int k = KindByName(t.name); if (k == 0 || t.name.EndsWith("s") && t.childCount > 1 && t != mr.transform) continue;
+                    hit = t; kind = k;
+                }
+                if (hit == null || hit.GetComponentInParent<BeamNGTrafficSign>() != null || hit.GetComponentInParent<BeamNGPedestrianCrossing>() != null) continue;
+                if (kind == 3) { Undo.AddComponent<BeamNGPedestrianCrossing>(hit.gameObject); crossings++; }
+                else if (AddSign(hit.gameObject, kind == 1 ? BeamNGSignType.Stop : BeamNGSignType.Yield)) { if (kind == 1) stops++; else yields++; }
+            }
+        }
+
         /// <summary>Speed limit sign: pole + red ring + white disc with the number (generated texture). Replace the child objects with your own model if you like.</summary>
         /// <summary>Speed zone object; if two objects (e.g. Road Architect nodes) are selected they become start and end node.</summary>
         public static void CreateSpeedZone()
@@ -219,14 +325,13 @@ namespace UnityToBeamNG
             Selection.activeGameObject = go;
         }
 
-        /// <summary>Adds the sign logic to the selected objects (your own 3D models stay as they are).</summary>
-        public static int AddSignLogicToSelection(bool speed)
+        /// <summary>Adds the speed sign logic to the selected objects (your own 3D models stay as they are).</summary>
+        public static int AddSpeedSignToSelection()
         {
             int n = 0;
             foreach (var go in Selection.gameObjects)
             {
-                if (speed) { if (go.GetComponent<BeamNGSpeedSign>() == null) { Undo.AddComponent<BeamNGSpeedSign>(go); n++; } }
-                else if (go.GetComponent<BeamNGTrafficSign>() == null) { Undo.AddComponent<BeamNGTrafficSign>(go); n++; }
+                if (go.GetComponent<BeamNGSpeedSign>() == null) { Undo.AddComponent<BeamNGSpeedSign>(go); n++; }
             }
             return n;
         }

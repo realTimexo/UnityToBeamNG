@@ -6,6 +6,57 @@ namespace UnityToBeamNG
         public const string ModScriptPath = "scripts/unity_to_beamng/modScript.lua";
         public const string ExtensionPath = "lua/ge/extensions/unityToBeamNG/lights.lua";
 
+        public const string SkyModScriptPath = "scripts/unity_to_beamng_sky/modScript.lua";
+        public const string SkyExtensionPath = "lua/ge/extensions/unityToBeamNG/sky.lua";
+
+        public const string SkyModScript = @"-- Unity to BeamNG: day/night switch of exported skyboxes (only acts on levels that ship unity_sky.json)
+load('unityToBeamNG_sky')
+setExtensionUnloadMode('unityToBeamNG_sky', 'manual')
+";
+        public const string SkyExtension = @"-- Unity to BeamNG: an exported skybox is a picture of a day sky, it would hide the stars at night.
+-- Hides the SkyBox object while the sun is down. With 'night' the picture is shown (dimmed) at night, too.
+local M = {}
+local data, box, timer, hidden = nil, nil, 0, nil
+
+local function loadData()
+  data, box, hidden, timer = nil, nil, nil, 0
+  local id = getCurrentLevelIdentifier and getCurrentLevelIdentifier()
+  if not id then return end
+  local path = '/levels/' .. id .. '/unity_sky.json'
+  if FS:fileExists(path) then data = jsonReadFile(path) end
+end
+
+function M.onClientPostStartMission() loadData() end
+function M.onClientEndMission() data = nil end
+function M.onExtensionLoaded() pcall(loadData) end
+
+function M.onUpdate(dtReal)
+  if not data then return end
+  timer = timer - (dtReal or 0)
+  if timer > 0 then return end
+  timer = 0.5
+  local sky = scenetree.findObject('sunsky')
+  local o = scenetree.findObject(data.object or 'unity_skybox')
+  if not sky or not o then return end
+  if data.night and not box then
+    box = true
+    pcall(function()
+      sky:setField('nightCubemap', 0, data.cubemap)
+      sky:setField('useNightCubemap', 0, '1')
+      sky:postApply()
+    end)
+  end
+  local elevation = tonumber(sky:getField('elevation', 0)) or 90
+  local hide = elevation < -4 or elevation > 184
+  if hide ~= hidden then
+    hidden = hide
+    pcall(function() o:setHidden(hide) end)
+  end
+end
+
+return M
+";
+
         public const string ModScript = @"-- Unity to BeamNG: loads the traffic light lamp extension (only acts on levels that ship signal_lamps.json)
 load('unityToBeamNG_lights')
 setExtensionUnloadMode('unityToBeamNG_lights', 'manual')

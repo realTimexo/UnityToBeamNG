@@ -37,7 +37,7 @@ Build your map in Unity, click **EXPORT TO BEAMNG**, get an installable BeamNG.d
   </a>
 </p>
 
-> **Status: alpha (v0.5.0).** Meshes, materials, spawn point, collision, terrain, vegetation, the minimap, the **road network with AI traffic**, the mod icon and description and the default license plate have been checked in BeamNG.drive. Traffic light lamps, water and wind sway are **not fully verified in game**. See [Known limitations](#known-limitations).
+> **Status: alpha (v0.6.0).** Meshes, materials, normal maps, skybox, spawn points, collision, terrain, vegetation, the minimap, the **road network with AI traffic**, the mod icon and description and the default license plate have been checked in BeamNG.drive. Traffic light lamps, water and wind sway are **not fully verified in game**. See [Known limitations](#known-limitations).
 
 > **This project is vibe coded.** It was written together with an AI assistant and tested by hand. Expect rough edges, and please [report bugs](https://github.com/realTimexo/UnityToBeamNG/issues/new/choose) with the files listed below - that is how it gets better.
 
@@ -119,9 +119,12 @@ A fallback heightmap for the BeamNG World Editor terrain importer and an export 
 
 Not implemented yet:
 
-- Water, tree LODs/billboards and wind sway, stop/yield sign logic
-- Normal maps, emission and transparency (opaque base color only)
-- Per-vertex colors, skinned meshes, particle systems
+- Per-vertex colors, particle systems
+- Several materials on top of each other on the same part of a mesh (only the first one is exported)
+
+Limits of BeamNG itself:
+
+- There is no yield sign type (cars stop and give way) and there are no pedestrians (cars only slow down at crossings)
 
 Not verified in game yet (best guesses based on the BeamNG documentation):
 
@@ -140,6 +143,12 @@ Open **Tools > Unity to BeamNG > Vegetation**.
 - **Details:** set the density and the instance budget. Millions of grass blades would make BeamNG slow, so the tool lowers the density automatically when the budget is exceeded (see the report).
 - Forest items have only one uniform scale, so tree width/height scale is averaged. No wind and no far LODs yet.
 - **Minimap:** created automatically (terrain colours, roads, buildings, trees) and added to `info.json`.
+
+## New in 0.6.0
+- **Skybox** (Sky tab): your Unity skybox as the sky in BeamNG. Press *Choose from the skyboxes in this project*, or use the skybox of the scene.
+- **Normal maps**, own **picture for every spawn point**, **yield signs** and **pedestrian crossings**.
+- **Start time** is exact now (it was 0.25 too early), and **speed signs** really slow the AI traffic down.
+- **Curbs, fences, guard rails and hedges** always keep their exact shape. See the [changelog](CHANGELOG.md).
 
 ## New in 0.5.0
 - **3D road models:** select your road models (or the object that contains them) and press *Roads > Mark selected as BeamNG road*. The centre lines, width and junctions are found in the model. Curbs, sidewalks and rails are left out by their names. Models need *Read/Write* enabled in the import settings.

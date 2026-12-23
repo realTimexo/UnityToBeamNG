@@ -397,6 +397,122 @@ namespace UnityToBeamNG.Tests
             }
             finally { BeamNGExportPipeline.TestProgress = null; foreach (var o in objs) Object.DestroyImmediate(o); try { Directory.Delete(dir, true); } catch { } }
         }
+
+        // ---- 0.6.0: sky, time, normal maps, spawn pictures, yield signs, crossings, thin shapes ----
+        static string ReadZip(string name)
+        {
+            using (var za = new ZipArchive(File.OpenRead(BeamNGExportPipeline.LastZipPath), ZipArchiveMode.Read))
+            { var e = za.GetEntry(name); if (e == null) return null; using (var sr = new StreamReader(e.Open())) return sr.ReadToEnd(); }
+        }
+
+        static byte[] ZipBytes(string name)
+        {
+            using (var za = new ZipArchive(File.OpenRead(BeamNGExportPipeline.LastZipPath), ZipArchiveMode.Read))
+            using (var st = za.GetEntry(name).Open()) using (var ms = new MemoryStream()) { st.CopyTo(ms); return ms.ToArray(); }
+        }
+
+        [Test]
+        public void Normal_IsUnpackedFromEveryUnityFormat()
+        {
+            var want = new Color32(200, 90, 0, 255);
+            foreach (var p in new[] { new Color32(200, 90, 220, 255), new Color32(255, 90, 255, 200), new Color32(200, 90, 0, 255) })   // RGB, DXT5nm (AG), BC5 (RG)
+            {
+                var n = BeamNGTextureExporter.UnpackNormal(p, 1f);
+                Assert.AreEqual(want.r, n.r, 2, p.ToString()); Assert.AreEqual(want.g, n.g, 2, p.ToString()); Assert.Greater(n.b, 200);
+            }
+            Assert.AreEqual(new Color32(128, 128, 255, 255), BeamNGTextureExporter.UnpackNormal(new Color32(128, 128, 255, 255), 1f));
+            Assert.Less(BeamNGTextureExporter.UnpackNormal(new Color32(200, 128, 255, 255), 0.5f).r, 180);
+        }
+
+        [Test]
+        public void Sky_FacePictures_AreCompleteAndDistinct()
+        {
+            for (int f = 0; f < 6; f++)
+            {
+                var hit = new HashSet<int>();
+                for (int d = 0; d < 8; d++) for (int r = 0; r < 8; r++) { int u, v; BeamNGSkyExporter.FacePixel(f, 8, r, d, out u, out v); hit.Add(v * 8 + u); }
+                Assert.AreEqual(64, hit.Count, "face " + f);
+            }
+        }
+
+        [Test]
+        public void ThinShapes_AreRecognised()
+        {
+            foreach (var n in new[] { "Curb_01", "kerb stone", "Sidewalk", "wooden_fence", "GuardRail", "Leitplanke_3", "Hedge", "rail" }) Assert.IsTrue(BeamNGMeshExporter.IsThinName(n), n);
+            foreach (var n in new[] { "House", "Tree", "train", "Trailer", "Car" }) Assert.IsFalse(BeamNGMeshExporter.IsThinName(n), n);
+        }
+
+        [Test]
+        public void SpeedLimits_CutTheRoad_AndPiecesStayConnected()
+        {
+            var rp = new RoadPath { Name = "r", Width = 8f }; for (int i = 0; i <= 40; i++) rp.Points.Add(new Vector3(0, 0, i * 10));
+            System.Func<float, float, float, BeamNGSpeedSignExporter.Kind, BeamNGSpeedSignExporter.Limit> lim = (a, b, v, k) => new BeamNGSpeedSignExporter.Limit { Road = rp, From = a, To = b, Start = a, Forward = true, Speed = v, Kind = k };
+            var parts = BeamNGSpeedSignExporter.Split(rp, new List<BeamNGSpeedSignExporter.Limit> { lim(100, 300, 20, BeamNGSpeedSignExporter.Kind.Sign), lim(200, 900, 10, BeamNGSpeedSignExporter.Kind.Sign), lim(135, 165, 8, BeamNGSpeedSignExporter.Kind.Crossing) });
+            CollectionAssert.AreEqual(new[] { 0f, 20f, 8f, 20f, 10f }, parts.ConvertAll(p => p.SpeedLimit));
+            for (int i = 1; i < parts.Count; i++) Assert.AreEqual(parts[i - 1].Points[parts[i - 1].Points.Count - 1], parts[i].Points[0]);
+            Assert.AreEqual(rp.Points[0], parts[0].Points[0]); Assert.AreEqual(rp.Points[40], parts[4].Points[parts[4].Points.Count - 1]);
+            Assert.AreEqual(1, BeamNGSpeedSignExporter.Split(rp, new List<BeamNGSpeedSignExporter.Limit>()).Count);
+        }
+
+        [Test]
+        public void SignNames_AreRecognised()
+        {
+            Assert.AreEqual(2, BeamNGRoadTools.KindByName("Yield Sign (3)")); Assert.AreEqual(2, BeamNGRoadTools.KindByName("sign_give-way"));
+            Assert.AreEqual(1, BeamNGRoadTools.KindByName("StopSign_02")); Assert.AreEqual(3, BeamNGRoadTools.KindByName("Crosswalk_A"));
+            Assert.AreEqual(0, BeamNGRoadTools.KindByName("crosswalk_sign")); Assert.AreEqual(0, BeamNGRoadTools.KindByName("BusStop"));
+        }
+
+        [Test]
+        public void Pipeline_SkyTimePicturesSignsAndNormals()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "bng_test_" + System.Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
+            var made = new List<Object>(); var oldSky = RenderSettings.skybox;
+            try
+            {
+                System.Func<string, Vector3, GameObject> obj = (n, p) => { var g = new GameObject(n); g.transform.position = p; made.Add(g); return g; };
+                var road = obj("road", Vector3.zero); road.AddComponent<BeamNGRoad>();
+                for (int i = 0; i < 11; i++) { var q = new GameObject("p" + i); q.transform.SetParent(road.transform); q.transform.position = new Vector3(0, 0, -100 + i * 20); }
+                var a = obj("a", new Vector3(0, 1, -50)).AddComponent<BeamNGSpawnPoint>(); a.spawnName = "spawn_a"; a.description = "First place";
+                var b = obj("b", new Vector3(0, 1, 50)).AddComponent<BeamNGSpawnPoint>(); b.spawnName = "spawn_b"; b.isDefault = false;
+                var pic = new Texture2D(32, 18); for (int i = 0; i < 32 * 18; i++) pic.SetPixel(i % 32, i / 32, Color.red); pic.Apply(); made.Add(pic);
+                var d = obj("d", new Vector3(0, 1, 0)).AddComponent<BeamNGSpawnPoint>(); d.spawnName = "spawn_d"; d.isDefault = false; d.preview = pic;
+                var y1 = obj("yield_east", new Vector3(5, 0, 80)).AddComponent<BeamNGTrafficSign>(); y1.type = BeamNGSignType.Yield; y1.autoDirection = true;
+                var y2 = obj("yield_west", new Vector3(-5, 0, -80)).AddComponent<BeamNGTrafficSign>(); y2.type = BeamNGSignType.Yield; y2.autoDirection = true;
+                obj("zebra", new Vector3(0, 0, 10)).AddComponent<BeamNGPedestrianCrossing>();
+                var bump = new Texture2D(32, 32, TextureFormat.RGBA32, false, true); for (int i = 0; i < 1024; i++) bump.SetPixel(i % 32, i / 32, new Color(0.7f, 0.4f, 0.9f, 1f)); bump.Apply(); bump.name = "bump"; made.Add(bump);
+                var mat = new Material(Shader.Find("Standard")) { name = "bumpy" }; mat.SetTexture("_BumpMap", bump); made.Add(mat);
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube); made.Add(cube); cube.GetComponent<MeshRenderer>().sharedMaterial = mat; cube.transform.position = new Vector3(20, 0, 0);
+                var sky = new Material(Shader.Find("Skybox/Procedural")) { name = "test_sky" }; made.Add(sky);
+                var s = new BeamNGExportSettings { persist = false, levelName = "sky_level", mapName = "Sky", exportDirectory = dir, timeOfDay = 0.87f, skyMode = BeamNGSkyMode.UnitySkybox, skyAsset = sky, skyFaceSize = 256 };
+                var r = BeamNGExportPipeline.Export(s);
+                Assert.IsFalse(r.HasErrors, r.ToText());
+                const string L = "levels/sky_level/";
+                var env = ReadZip(L + "main/MissionGroup/Environment/items.level.json");
+                StringAssert.Contains("\"time\":0.87", env); StringAssert.Contains("\"version\":2", env);
+                StringAssert.Contains("\"class\":\"SkyBox\"", env); StringAssert.Contains("\"fogDensity\":0,", env); StringAssert.Contains("sky_level_unity_sky_cubemap", env);
+                StringAssert.Contains("skybox_6.png", ReadZip(L + "art/skies/unity_sky/main.materials.json"));
+                Assert.IsNotNull(ReadZip(L + "unity_sky.json")); Assert.IsNotNull(ReadZip("lua/ge/extensions/unityToBeamNG/sky.lua")); Assert.IsNotNull(ReadZip("scripts/unity_to_beamng_sky/modScript.lua"));
+                var t = new Texture2D(2, 2); made.Add(t); t.LoadImage(ZipBytes(L + "art/skies/unity_sky/skybox_1.png")); Assert.AreEqual(256, t.width);
+
+                var info = ReadZip(L + "info.json");
+                StringAssert.Contains("First place", info); StringAssert.Contains("preview_spawn_b.png", info); StringAssert.Contains("preview_spawn_d.png", info);
+                t.LoadImage(ZipBytes(L + "preview_spawn_d.png")); Assert.Greater(t.GetPixel(600, 300).r, 0.9f); Assert.Less(t.GetPixel(600, 300).g, 0.1f);
+
+                var sig = ReadZip(L + "signals.json");
+                StringAssert.Contains("yield_yield_east", sig); StringAssert.Contains("basicStop", sig);
+                // right-hand traffic: the sign east of the road is for traffic driving north, the one west of it for traffic driving south
+                StringAssert.IsMatch("yield_yield_east[^}]*\"dir\":\\[-?0,1,0\\]", sig); StringAssert.IsMatch("yield_yield_west[^}]*\"dir\":\\[-?0,-1,-?0\\]", sig);
+                var map = ReadZip(L + "map.json"); StringAssert.Contains("_part2", map); StringAssert.Contains("\"speedLimit\":8.33", map);
+                StringAssert.Contains("bump.normal.png", ReadZip(L + "main.materials.json"));
+                t.LoadImage(ZipBytes(L + "art/textures/bump.normal.png")); Assert.AreEqual(0.7f, t.GetPixel(5, 5).r, 0.03f); Assert.AreEqual(0.4f, t.GetPixel(5, 5).g, 0.03f);
+
+                s.skyMode = BeamNGSkyMode.BeamNG; s.exportNormalMaps = false;
+                Assert.IsFalse(BeamNGExportPipeline.Export(s).HasErrors);
+                env = ReadZip(L + "main/MissionGroup/Environment/items.level.json"); StringAssert.DoesNotContain("SkyBox", env); StringAssert.Contains("BNG_Sky_02_cubemap", env); StringAssert.Contains("\"version\":2", env);
+                StringAssert.DoesNotContain("normalMap", ReadZip(L + "main.materials.json"));
+            }
+            finally { RenderSettings.skybox = oldSky; foreach (var o in made) if (o != null) Object.DestroyImmediate(o); Directory.Delete(dir, true); }
+        }
     }
 }
 #endif

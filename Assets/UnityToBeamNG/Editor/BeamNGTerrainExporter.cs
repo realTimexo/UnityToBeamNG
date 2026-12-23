@@ -250,6 +250,7 @@ namespace UnityToBeamNG
                 if (tl != null && tl.diffuseTexture != null)
                     baseRel = tex.ExportSized(tl.diffuseTexture, tdir, BaseSz, ".color.png", false);
                 if (baseRel == null) baseRel = tex.ExportFlat(new Color32(110, 140, 80, 255), tdir, "flat_grass", BaseSz, ".color.png");
+                string nrmRel = tl != null && tl.normalMapTexture != null && c.Settings.exportNormalMaps ? tex.ExportNormal(tl.normalMapTexture, tdir, tl.normalScale, BaseSz) : null;
                 float tile = 10f;
                 if (tl != null && tl.tileSize.x > 0.01f) tile = tl.tileSize.x;
                 string diffuseV1 = c.VPath(baseRel);
@@ -263,7 +264,7 @@ namespace UnityToBeamNG
                     .Str("baseColorBaseTex", c.VPath(baseRel)).Num("baseColorBaseTexSize", tile)
                     .Str("baseColorMacroTex", c.VPath(grayM)).Num("baseColorMacroTexSize", 64).Raw("baseColorMacroStrength", "[0,0]")
                     .Str("baseColorDetailTex", c.VPath(grayD)).Num("baseColorDetailTexSize", 4).Raw("baseColorDetailStrength", "[0,0]")
-                    .Str("normalBaseTex", c.VPath(flatNormalB)).Num("normalBaseTexSize", tile)
+                    .Str("normalBaseTex", c.VPath(nrmRel ?? flatNormalB)).Num("normalBaseTexSize", tile)
                     .Str("normalMacroTex", c.VPath(flatNormalM)).Num("normalMacroTexSize", 64).Raw("normalMacroStrength", "[0,0]")
                     .Str("normalDetailTex", c.VPath(flatNormal)).Num("normalDetailTexSize", 4).Raw("normalDetailStrength", "[0,0]")
                     .Str("roughnessBaseTex", c.VPath(rough)).Num("roughnessBaseTexSize", tile)

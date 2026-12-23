@@ -7,7 +7,7 @@ namespace UnityToBeamNG
 {
     public class UnityToBeamNGWindow : EditorWindow
     {
-        public const string ToolVersion = "0.5.0";
+        public const string ToolVersion = "0.6.0";
         public const string RepoUrl = "https://github.com/realTimexo/UnityToBeamNG";
         public const string ReleasesUrl = "https://github.com/realTimexo/UnityToBeamNG/releases";
         public const string IssuesUrl = "https://github.com/realTimexo/UnityToBeamNG/issues";
@@ -17,8 +17,8 @@ namespace UnityToBeamNG
         BeamNGExportSettings s;
         Vector2 scroll;
         int tab;
-        static readonly string[] Tabs = { "Dashboard", "Map", "Spawn", "Roads", "Traffic", "Vegetation", "Water", "Modules", "Report", "About" };
-        const int ReportTab = 8;
+        static readonly string[] Tabs = { "Dashboard", "Map", "Sky", "Spawn", "Roads", "Traffic", "Vegetation", "Water", "Modules", "Report", "About" };
+        const int ReportTab = 9;
 
         [MenuItem("Tools/Unity to BeamNG")]
         static void Open() { GetWindow<UnityToBeamNGWindow>("Unity to BeamNG"); }
@@ -36,14 +36,15 @@ namespace UnityToBeamNG
             {
                 case 0: Dashboard(); break;
                 case 1: MapConfig(); break;
-                case 2: SpawnTab(); break;
-                case 3: RoadsTab(); break;
-                case 4: TrafficTab(); break;
-                case 5: VegetationTab(); break;
-                case 6: WaterTab(); break;
-                case 7: Modules(); break;
-                case 8: ReportView(); break;
-                case 9: About(); break;
+                case 2: SkyTab(); break;
+                case 3: SpawnTab(); break;
+                case 4: RoadsTab(); break;
+                case 5: TrafficTab(); break;
+                case 6: VegetationTab(); break;
+                case 7: WaterTab(); break;
+                case 8: Modules(); break;
+                case 9: ReportView(); break;
+                case 10: About(); break;
             }
             if (EditorGUI.EndChangeCheck()) s.Save();
             EditorGUILayout.EndScrollView();
@@ -68,7 +69,7 @@ namespace UnityToBeamNG
                 EditorGUILayout.LabelField("Last ZIP", BeamNGExportPipeline.LastZipPath);
             EditorGUILayout.HelpBox(
                 "The export creates an installable ZIP (levels/<name>/...). Files created and structure validated does NOT mean tested in game. " +
-                "Not included: normal maps. See the report for details.",
+                "See the report for details.",
                 MessageType.Warning);
         }
 
@@ -83,7 +84,6 @@ namespace UnityToBeamNG
             s.version = EditorGUILayout.TextField("Version", s.version);
             s.terrainResolution = EditorGUILayout.IntField("Terrain resolution (2^n, 64-8192)", s.terrainResolution);
             s.maxTextureSize = EditorGUILayout.IntField("Max texture size", s.maxTextureSize);
-            s.timeOfDay = EditorGUILayout.Slider("Start time of day (0-1)", s.timeOfDay, 0f, 1f);
             s.visibleDistance = EditorGUILayout.FloatField("View distance (m)", s.visibleDistance);
 
             EditorGUILayout.BeginHorizontal();
@@ -144,6 +144,49 @@ namespace UnityToBeamNG
             EditorGUILayout.HelpBox("The mods folder is usually inside the BeamNG user folder (Windows: %LocalAppData%\\BeamNG\\BeamNG.drive\\current\\mods). Not checked by the tool.", MessageType.None);
         }
 
+        static string Clock(float t) { int m = Mathf.RoundToInt(Mathf.Repeat(t + 0.5f, 1f) * 1440f) % 1440; return (m / 60).ToString("00") + ":" + (m % 60).ToString("00"); }
+
+        void SkyTab()
+        {
+            EditorGUILayout.LabelField("Time", EditorStyles.boldLabel);
+            s.timeOfDay = EditorGUILayout.Slider("Start time of day (0-1)", s.timeOfDay, 0f, 1f);
+            EditorGUILayout.HelpBox("The map starts at " + Clock(s.timeOfDay) + ". Same scale as in the game: 0 = noon, 0.25 = evening, 0.5 = midnight, 0.75 = morning.\n" +
+                "Version 0.5.0 and older started 0.25 too early. If you corrected that by hand, set the time you really want now.", MessageType.None);
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Sky", EditorStyles.boldLabel);
+            s.skyMode = (BeamNGSkyMode)EditorGUILayout.Popup("Sky", (int)s.skyMode, new[] { "BeamNG sky (changes with the time of day)", "Unity skybox" });
+            if (s.skyMode != BeamNGSkyMode.UnitySkybox) return;
+
+            var mat = (Material)EditorGUILayout.ObjectField("Skybox material", s.skyAsset as Material, typeof(Material), false);
+            if (mat != (s.skyAsset as Material)) s.skyAsset = mat;
+            var pic = (Texture)EditorGUILayout.ObjectField("or cubemap / 360° picture", s.skyAsset as Texture, typeof(Texture), false, GUILayout.Height(18));
+            if (pic != (s.skyAsset as Texture)) s.skyAsset = pic;
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("Choose from the skyboxes in this project"))
+            {
+                var menu = new GenericMenu(); var all = BeamNGSkyExporter.FindInProject();
+                if (all.Count == 0) menu.AddDisabledItem(new GUIContent("No skybox material found"));
+                foreach (var m in all) { var m0 = m; menu.AddItem(new GUIContent(m.name), s.skyAsset == m, () => { s.skyAsset = m0; s.Save(); Repaint(); }); }
+                menu.ShowAsContext();
+            }
+            if (GUILayout.Button("Use the skybox of the scene")) s.skyAsset = null;
+            EditorGUILayout.EndHorizontal();
+            var shown = s.skyAsset != null ? s.skyAsset : RenderSettings.skybox;
+            if (shown == null) EditorGUILayout.HelpBox("This scene has no skybox. Choose one above.", MessageType.Error);
+            else
+            {
+                EditorGUILayout.LabelField("Used in the export", shown.name + (s.skyAsset == null ? " (skybox of the scene)" : ""));
+                if (shown is Material && !BeamNGSkyExporter.IsSkyMaterial((Material)shown)) EditorGUILayout.HelpBox("This material has no skybox shader. The sky may look wrong.", MessageType.Warning);
+                var th = AssetPreview.GetAssetPreview(shown);
+                if (th != null) GUILayout.Label(th, GUILayout.Width(128), GUILayout.Height(128));
+            }
+            s.skyFaceSize = EditorGUILayout.IntPopup("Picture size per side", s.skyFaceSize, new[] { "512", "1024", "2048", "4096 (large ZIP)" }, new[] { 512, 1024, 2048, 4096 });
+            s.skyBrightness = EditorGUILayout.Slider("Brightness", s.skyBrightness, 0.2f, 3f);
+            s.skyAtNight = EditorGUILayout.ToggleLeft("Show the skybox at night, too (for pictures of a night sky)", s.skyAtNight);
+            EditorGUILayout.HelpBox("The sun, the shadows and the time of day stay BeamNG's own, so choose a time that fits the picture. At night the stars of BeamNG are shown unless the option above is on. " +
+                "The distance fog is switched off with a skybox, because it would cover the picture.", MessageType.Info);
+        }
+
         void SpawnTab()
         {
             EditorGUILayout.HelpBox("An empty GameObject is enough: its position and facing direction (blue arrow / Z axis) become the BeamNG spawn point.", MessageType.Info);
@@ -160,6 +203,7 @@ namespace UnityToBeamNG
                 s.spawnClearance = EditorGUILayout.FloatField("Height above ground (m)", s.spawnClearance);
 
             EditorGUILayout.Space();
+            EditorGUILayout.HelpBox("Every spawn point gets its own picture in the map selection. It is taken at the spawn point, or choose your own picture in the Inspector of the spawn point (field 'Preview').", MessageType.None);
             EditorGUILayout.LabelField("BeamNGSpawnPoint components in the scene", EditorStyles.boldLabel);
             var all = FindObjectsByType<BeamNGSpawnPoint>(FindObjectsSortMode.None);
             if (all.Length == 0) EditorGUILayout.LabelField("none");
@@ -228,11 +272,28 @@ namespace UnityToBeamNG
                 EditorUtility.DisplayDialog("Road Architect", ri + " intersection(s): " + rl + " traffic light(s), " + rs + " stop sign(s)." + (nt.Count > 0 ? "\n\n" + string.Join("\n", nt) : ""), "OK");
             }
             EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Stop signs (the AI stops)", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Place the sign next to the stop line; its blue arrow must point in the driving direction of the traffic that has to stop. The simple model (pole + disc) can be deleted and replaced by your own 3D model - the logic sits on the root object. The road must be part of the road network (Roads tab).", MessageType.Info);
+            EditorGUILayout.LabelField("Stop and yield signs", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Place the sign next to the stop line; its blue arrow must point in the driving direction of the traffic that has to stop. The simple model (pole + disc) can be deleted and replaced by your own 3D model - the logic sits on the root object. The road must be part of the road network (Roads tab).\nBeamNG has no own yield type: at a yield sign its cars stop briefly and give way, like at a stop sign.", MessageType.Info);
             if (GUILayout.Button("Create stop sign (simple model)", GUILayout.Height(26))) BeamNGRoadTools.CreateStopSign(true);
             if (GUILayout.Button("Create stop sign (logic only, use your own model)", GUILayout.Height(24))) BeamNGRoadTools.CreateStopSign(false);
+            if (GUILayout.Button("Create yield sign (simple model)", GUILayout.Height(26))) BeamNGRoadTools.CreateYieldSign(true);
+            if (GUILayout.Button("Create yield sign (logic only, use your own model)", GUILayout.Height(24))) BeamNGRoadTools.CreateYieldSign(false);
+            if (GUILayout.Button("Make selected objects stop signs (your own models)", GUILayout.Height(24))) SignDialog("stop", BeamNGRoadTools.AddSignToSelection(BeamNGSignType.Stop));
+            if (GUILayout.Button("Make selected objects yield signs (your own models)", GUILayout.Height(24))) SignDialog("yield", BeamNGRoadTools.AddSignToSelection(BeamNGSignType.Yield));
             EditorGUILayout.LabelField("In scene: " + FindObjectsByType<BeamNGTrafficSign>(FindObjectsSortMode.None).Length + " sign(s)");
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Pedestrian crossings", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Marks a painted crossing: traffic slows down there. BeamNG has no pedestrians, so cars do not stop. Speed and length are set in the Inspector.", MessageType.Info);
+            if (GUILayout.Button("Create pedestrian crossing (logic only)", GUILayout.Height(24))) BeamNGRoadTools.CreateCrossing();
+            if (GUILayout.Button("Make selected objects pedestrian crossings (your own models)", GUILayout.Height(24)))
+                EditorUtility.DisplayDialog("Pedestrian crossing", BeamNGRoadTools.AddCrossingToSelection() + " object(s) are now pedestrian crossings.", "OK");
+            EditorGUILayout.LabelField("In scene: " + FindObjectsByType<BeamNGPedestrianCrossing>(FindObjectsSortMode.None).Length + " crossing(s)");
+            EditorGUILayout.Space();
+            if (GUILayout.Button("Find stop signs, yield signs and crossings by their names", GUILayout.Height(28)))
+            {
+                int st, yi, cr; BeamNGRoadTools.FindSignsByName(out st, out yi, out cr);
+                EditorUtility.DisplayDialog("Traffic", st + " stop sign(s), " + yi + " yield sign(s) and " + cr + " crossing(s) were marked.\n\nLook at them once: the driving direction of a sign is found from the side of the road it stands on.", "OK");
+            }
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Speed limit signs", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox("Place the sign next to the road; the blue arrow points in the driving direction it is valid for. Select the sign to set the limit and the unit (km/h or mph). The simple model can be deleted and replaced by your own 3D model (the logic sits on the root object). The limit is applied to the road in front of the sign (AI and the game's speed limit).", MessageType.Info);
@@ -240,9 +301,7 @@ namespace UnityToBeamNG
             if (GUILayout.Button("Create speed zone (select 2 road nodes first, then press)", GUILayout.Height(24))) BeamNGRoadTools.CreateSpeedZone();
             EditorGUILayout.LabelField("In scene: " + FindObjectsByType<BeamNGSpeedZone>(FindObjectsSortMode.None).Length + " speed zone(s)");
             if (GUILayout.Button("Make selected objects speed signs (your own models)", GUILayout.Height(24)))
-                EditorUtility.DisplayDialog("Speed sign", BeamNGRoadTools.AddSignLogicToSelection(true) + " object(s) are now speed signs. Set the limit in the Inspector; the blue arrow = driving direction.", "OK");
-            if (GUILayout.Button("Make selected objects stop signs (your own models)", GUILayout.Height(24)))
-                EditorUtility.DisplayDialog("Stop sign", BeamNGRoadTools.AddSignLogicToSelection(false) + " object(s) are now stop signs. The blue arrow = driving direction.", "OK");
+                EditorUtility.DisplayDialog("Speed sign", BeamNGRoadTools.AddSpeedSignToSelection() + " object(s) are now speed signs. Set the limit in the Inspector; the blue arrow = driving direction.", "OK");
             if (GUILayout.Button("Create speed sign (simple model)", GUILayout.Height(26))) BeamNGRoadTools.CreateSpeedSign(true);
             if (GUILayout.Button("Create speed sign (logic only, use your own model)", GUILayout.Height(24))) BeamNGRoadTools.CreateSpeedSign(false);
             EditorGUILayout.LabelField("In scene: " + FindObjectsByType<BeamNGSpeedSign>(FindObjectsSortMode.None).Length + " speed sign(s)");
@@ -250,6 +309,11 @@ namespace UnityToBeamNG
             EditorGUILayout.HelpBox("Logic (who is green when, AI stops at red) goes to signals.json. The lamps (red/yellow/green objects assigned on each light) are switched in game by a small Lua extension that ships inside the ZIP. For your own models assign the three lamp objects (emissive materials) on the Traffic Light component.", MessageType.Warning);
             EditorGUILayout.LabelField("In scene: " + FindObjectsByType<BeamNGTrafficIntersection>(FindObjectsSortMode.None).Length + " intersection(s), "
                 + FindObjectsByType<BeamNGTrafficLight>(FindObjectsSortMode.None).Length + " light(s)");
+        }
+
+        static void SignDialog(string kind, int n)
+        {
+            EditorUtility.DisplayDialog("Traffic sign", n + " object(s) are now " + kind + " signs. The driving direction is found from the side of the road they stand on. To set it by hand, switch 'Auto Direction' off in the Inspector and turn the blue arrow.", "OK");
         }
 
         void WaterTab()
@@ -353,6 +417,7 @@ namespace UnityToBeamNG
         {
             s.exportTerrain = EditorGUILayout.ToggleLeft("Terrain (.ter + terrain materials)", s.exportTerrain);
             s.exportMeshes = EditorGUILayout.ToggleLeft("Static meshes (.dae, TSStatic) incl. materials/textures", s.exportMeshes);
+            s.exportNormalMaps = EditorGUILayout.ToggleLeft("Normal maps (surface relief of materials and terrain layers)", s.exportNormalMaps);
             s.terrainPbr = EditorGUILayout.ToggleLeft("PBR terrain textures (real Unity terrain textures in BeamNG; switch off if BeamNG crashes on load)", s.terrainPbr);
             s.collideAllByDefault = EditorGUILayout.ToggleLeft("All meshes collide (otherwise only with a collider)", s.collideAllByDefault);
             EditorGUILayout.Space();
@@ -363,13 +428,13 @@ namespace UnityToBeamNG
             s.autoLod = EditorGUILayout.ToggleLeft("Automatic distance detail level (LOD) for heavy meshes", s.autoLod);
             using (new EditorGUI.DisabledScope(!s.autoLod))
                 s.autoLodMinTris = EditorGUILayout.IntSlider("LOD for meshes above (triangles)", s.autoLodMinTris, 500, 50000);
-            EditorGUILayout.HelpBox("Smart collision keeps exact collision for roads, large objects and light objects (curbs, small props) and replaces the collision of heavy objects (e.g. detailed buildings) by a simplified copy. Objects with a manual 'BeamNG/Collision Settings' are never changed. If something should be solid in a different way, set its Collision Settings. Automatic LOD adds a simplified mesh that BeamNG shows from far away. Both are experimental: if an object looks wrong or has no collision, turn the option off and report it on GitHub.", MessageType.None);
+            EditorGUILayout.HelpBox("Curbs, sidewalks, fences, guard rails and hedges are never simplified (found by object or material name). Smart collision keeps exact collision for roads, large objects and light objects (small props) and replaces the collision of heavy objects (e.g. detailed buildings) by a simplified copy. Objects with a manual 'BeamNG/Collision Settings' are never changed. If something should be solid in a different way, set its Collision Settings. Automatic LOD adds a simplified mesh that BeamNG shows from far away. Both are experimental: if an object looks wrong or has no collision, turn the option off and report it on GitHub.", MessageType.None);
             EditorGUILayout.HelpBox("Can be overridden per object with the 'BeamNG/Collision Settings' component (collision: Auto/None/VisibleMesh/Bounds, exclude object).", MessageType.None);
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Not implemented yet", EditorStyles.boldLabel);
             using (new EditorGUI.DisabledScope(true))
             {
-                string[] todo = { "Yield signs, pedestrian crossings", "Normal maps", "Bridges/tunnels as dedicated objects" };
+                string[] todo = { "Bridges/tunnels as dedicated objects" };
                 foreach (var t in todo) EditorGUILayout.ToggleLeft(t, false);
             }
         }

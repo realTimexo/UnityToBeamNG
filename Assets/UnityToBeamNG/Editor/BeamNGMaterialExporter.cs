@@ -209,6 +209,58 @@ namespace UnityToBeamNG
             return rel;
         }
 
+        /// <summary>
+        /// Normal map as plain RGB picture. Unity's compressed formats store X in alpha or red and leave out Z, so the vector is unpacked like Unity's shaders do,
+        /// the strength of the material (_BumpScale) is applied and Z is calculated. size 0 = size of the texture.
+        /// </summary>
+        public string ExportNormal(Texture src, string relDir, float strength, int size = 0)
+        {
+            if (src == null) return null;
+            string key = "nrm|" + src.GetInstanceID() + "|" + relDir + "|" + size + "|" + strength.ToString("F2", System.Globalization.CultureInfo.InvariantCulture), rel;
+            if (cache.TryGetValue(key, out rel)) return rel;
+            int w = size > 0 ? size : Mathf.Clamp(Mathf.ClosestPowerOfTwo(Mathf.Max(16, src.width)), 16, c.Settings.maxTextureSize);
+            int h = size > 0 ? size : Mathf.Clamp(Mathf.ClosestPowerOfTwo(Mathf.Max(16, src.height)), 16, c.Settings.maxTextureSize);
+            RenderTexture rt = null; Texture2D t = null; var prev = RenderTexture.active;
+            try
+            {
+                // the stored numbers are needed: a texture that is (wrongly) imported as colour is converted back by the sRGB target
+                bool srgb = UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsSRGBFormat(src.graphicsFormat);
+                rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, srgb ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+                Graphics.Blit(src, rt);
+                RenderTexture.active = rt;
+                t = new Texture2D(w, h, TextureFormat.RGBA32, false, !srgb);
+                t.ReadPixels(new Rect(0, 0, w, h), 0, 0); t.Apply();
+                var px = t.GetPixels32();
+                for (int i = 0; i < px.Length; i++) px[i] = UnpackNormal(px[i], strength);
+                t.SetPixels32(px); t.Apply();
+                rel = UniqueFile(BeamNGEditorUtilities.SafeId(src.name), relDir, ".normal.png");
+                File.WriteAllBytes(c.Abs(rel), t.EncodeToPNG());
+                c.Require(rel); cache[key] = rel;
+                return rel;
+            }
+            catch (System.Exception e)
+            {
+                c.Report.Add(ReportStatus.WARNING, "Texture", $"Normal map '{src.name}' could not be exported: {e.Message}", "Check the texture import settings.");
+                return null;
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                if (rt != null) RenderTexture.ReleaseTemporary(rt);
+                if (t != null) Object.DestroyImmediate(t);
+            }
+        }
+
+        /// <summary>Unity normal map texel (RGB, DXT5nm "AG" or BC5 "RG") to a plain RGB normal.</summary>
+        public static Color32 UnpackNormal(Color32 p, float strength)
+        {
+            float x = (p.r * p.a / 65025f * 2f - 1f) * strength, y = (p.g / 255f * 2f - 1f) * strength;
+            if (Mathf.Abs(x) < 0.006f) x = 0f; if (Mathf.Abs(y) < 0.006f) y = 0f;   // 127 and 128 both mean "flat"
+            float l = x * x + y * y, z = Mathf.Sqrt(Mathf.Max(0f, 1f - Mathf.Min(1f, l / Mathf.Max(1f, strength * strength))));
+            var n = new Vector3(x, y, Mathf.Max(z, 0.05f)).normalized;
+            return new Color32((byte)Mathf.RoundToInt((n.x * 0.5f + 0.5f) * 255f), (byte)Mathf.RoundToInt((n.y * 0.5f + 0.5f) * 255f), (byte)Mathf.RoundToInt((n.z * 0.5f + 0.5f) * 255f), 255);
+        }
+
         /// <summary>Flat single-color PNG of exactly size x size (neutral macro/detail/normal/roughness/ao/height slots).</summary>
         public string ExportFlat(Color32 col, string relDir, string name, int size, string suffix)
         {
@@ -340,7 +392,14 @@ namespace UnityToBeamNG
                 }
                 Vector2 ts, tOff; TexST(m, out ts, out tOff);
                 if (mainTex != null && (Mathf.Abs(ts.x - 1) > 0.001f || Mathf.Abs(ts.y - 1) > 0.001f)) tiled++;
-                if (FindTex(m, "_BumpMap") != null) normals++;
+                string normalRel = null;
+                if (c.Settings.exportNormalMaps)
+                {
+                    var bump = FindTex(m, "_BumpMap", "_NormalMap", "_BumpTex", "_NormalTex", "_NormalTexture", "normalTexture");
+                    float bs = FindFloat(m, 1f, "_BumpScale", "_NormalScale", "_NormalStrength", "normalScale");
+                    if (bump is Texture2D && Mathf.Abs(bs) > 0.01f) normalRel = tex.ExportNormal(bump, "art/textures", bs);
+                    if (normalRel != null) normals++;
+                }
 
                 // transparency: blend (queue >= 3000 / Standard _Mode 2,3), cutout (queue >= 2450 / _Mode 1), or an
                 // RGBA texture on a road-marking/decal-like material (name hint).
@@ -371,6 +430,7 @@ namespace UnityToBeamNG
                     .Arr("baseColorFactor", 1f, 1f, 1f, 1f)
                     .Num("metallicFactor", metallic)
                     .Num("roughnessFactor", 1f - smooth);
+                if (normalRel != null) stage.Str("normalMap", c.VPath(normalRel));
                 if (opacityRel != null && (blend || cutout)) { stage.Str("opacityMap", c.VPath(opacityRel)); opacityMaps++; }
                 // emission (e.g. lamps of traffic lights)
                 if (m.IsKeywordEnabled("_EMISSION") && m.HasProperty("_EmissionColor"))
@@ -416,7 +476,7 @@ namespace UnityToBeamNG
             }
 
             c.Report.Add(ReportStatus.PASS, "Material", $"{reg.Materials.Count} material(s) converted to main.materials.json (base color, metallic, roughness).");
-            if (normals > 0) c.Report.Add(ReportStatus.WARNING, "Material", $"{normals} material(s) with a normal map: normal maps are NOT transferred (encoding unreliable).", "Add normal maps manually as *.normal.png.");
+            if (normals > 0) c.Report.Add(ReportStatus.PASS, "Material", $"{normals} material(s) with a normal map (surface relief).");
             if (tiled > 0) c.Report.Add(ReportStatus.PASS, "Material", $"{tiled} material(s) with texture tiling/offset: baked into the DAE UVs.");
             if (opacityMaps > 0) c.Report.Add(ReportStatus.PASS, "Material", $"{opacityMaps} material(s) with an alpha texture: color PNG is opaque, alpha exported as separate opacityMap (*.dataR.png). BeamNG's texture cooker drops alpha of *.color.png (black background otherwise).");
             if (noAlpha > 0) c.Report.Add(ReportStatus.WARNING, "Material", $"{noAlpha} material(s) use a transparent render mode but their texture has no alpha channel: exported opaque.", "Use a PNG with a transparent background (or set the material to Opaque).");

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0 (alpha)
+Tested in Unity 2022.3 and BeamNG.drive 0.41. Export your map again to get the fixes.
+
+**New**
+- Skybox (new *Sky* tab): show a real Unity skybox as the sky in BeamNG. Choose a skybox material (6 sided, cubemap, panoramic, procedural), a cubemap, a 360° picture, or simply the skybox of the scene. Sun, shadows and time of day stay BeamNG's own, reflections use the skybox, and at night the stars are shown (optional: skybox at night as well). The distance fog is off with a skybox, because it would cover the picture.
+- Normal maps of materials and terrain layers are exported, including their strength.
+- Every spawn point has its own picture and description in the map selection. The picture is taken at the spawn point, or choose your own in the Inspector (*Preview*).
+- Yield signs and pedestrian crossings (Traffic tab), also for your own models, plus a button that finds stop signs, yield signs and crossings by their names. BeamNG has no yield type and no pedestrians: at a yield sign its cars stop, let the others pass and drive on; at a crossing they slow down (30 km/h by default).
+
+**Fixed**
+- The map started a quarter of a day too early (0.12 became 0.87). **If you corrected the start time by hand, set the time you really want now.** The Sky tab shows it as a clock time.
+- Speed signs and speed zones had no effect: BeamNG kept the higher limit of the road. The limit is now written on the road itself, and AI traffic keeps to it.
+- Automatic LOD and smart collision never change curbs, sidewalks, fences, guard rails, hedges and barriers any more. Other objects are simplified more carefully (collision at most 10 cm off), and keep their exact shape if parts would get lost.
+- Two exports within the same second no longer fail.
+
 ## 0.5.0 (alpha)
 Tested in Unity 2022.3 and BeamNG.drive 0.41 (AI traffic drives on maps made from 3D road models and on Road Architect maps).
 

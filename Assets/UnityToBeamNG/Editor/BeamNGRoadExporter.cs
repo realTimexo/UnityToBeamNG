@@ -11,7 +11,7 @@ namespace UnityToBeamNG
     {
         public string Name;
         public List<Vector3> Points = new List<Vector3>(); // Unity world space
-        public float Width = 8f, Drivability = 1f;
+        public float Width = 8f, Drivability = 1f, SpeedLimit;   // SpeedLimit in m/s, 0 = chosen by the game
         public bool OneWay, AutoLanes = true, Loop;
         public int LanesLeft = 1, LanesRight = 1;
     }
@@ -474,6 +474,7 @@ namespace UnityToBeamNG
             if (rp.Loop) names.Add(names[0]);
             var o = new JsonObj().Raw("nodes", BeamNGJson.AS(names)).Num("drivability", rp.Drivability).Bool("oneWay", rp.OneWay);
             if (!rp.AutoLanes) o.Bool("autoLanes", false).Num("lanesLeft", rp.LanesLeft).Num("lanesRight", rp.LanesRight);
+            if (rp.SpeedLimit > 0f) o.Num("speedLimit", rp.SpeedLimit);
             c.MapSegments.Add(BeamNGJson.Q(name) + ":" + o);
         }
 
@@ -544,6 +545,7 @@ namespace UnityToBeamNG
                     .Bool("oneWay", rp.OneWay).Bool("looped", rp.Loop)
                     .Bool("autoLanes", rp.AutoLanes);
                 if (!rp.AutoLanes) o.Num("lanesLeft", rp.LanesLeft).Num("lanesRight", rp.LanesRight);
+                if (rp.SpeedLimit > 0f) o.Str("speedLimit", rp.SpeedLimit.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));   // text like in the official maps: the game ignores a number here
                 o.Raw("nodes", nodes.ToString());
                 lines.Add(o.ToString());
             }

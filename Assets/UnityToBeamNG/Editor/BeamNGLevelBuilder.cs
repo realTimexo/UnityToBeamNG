@@ -66,7 +66,7 @@ namespace UnityToBeamNG
             return list;
         }
 
-        public static string Build(BeamNGExportContext c, ScanResult scan, TerrainResult terrain, List<string> staticLines, List<ResolvedSpawn> spawns, VegetationResult veg = null, MinimapResult mini = null, List<string> waterLines = null)
+        public static string Build(BeamNGExportContext c, ScanResult scan, TerrainResult terrain, List<string> staticLines, List<ResolvedSpawn> spawns, VegetationResult veg = null, MinimapResult mini = null, List<string> waterLines = null, string skyCubemap = null)
         {
             var s = c.Settings;
             var r = c.Report;
@@ -93,14 +93,18 @@ namespace UnityToBeamNG
             var env = new List<string>
             {
                 new JsonObj().Str("name", "theLevelInfo").Str("class", "LevelInfo").Str("__parent", "Environment")
-                    .Num("nearClip", 0.1f).Num("visibleDistance", s.visibleDistance).Num("fogDensity", 0.0006f).Num("fogAtmosphereHeight", 800f)
-                    .Num("gravity", -9.80665f).Str("globalEnviromentMap", "BNG_Sky_02_cubemap").ToString(),
+                    .Num("nearClip", 0.1f).Num("visibleDistance", s.visibleDistance).Num("fogDensity", skyCubemap != null ? 0f : 0.0006f).Num("fogAtmosphereHeight", 800f)
+                    .Num("gravity", -9.80665f).Str("globalEnviromentMap", skyCubemap ?? "BNG_Sky_02_cubemap").ToString(),
+                // "version" 2: without it BeamNG takes the time for its old format and moves it by a quarter of a day
                 new JsonObj().Str("name", "tod").Str("class", "TimeOfDay").Str("__parent", "Environment")
                     .Num("startTime", s.timeOfDay).Num("time", s.timeOfDay).Bool("play", false).Num("axisTilt", 23.44f).Num("dayLength", 1800f)
                     .Num("latitude", 47f).Num("longitude", 8f).Num("year", 2026f).Num("month", 6f).Num("day", 20f)
-                    .Str("utcOffset", "2").Str("celestialProfile", "earth").ToString(),
+                    .Num("version", 2f).Str("utcOffset", "2").Str("celestialProfile", "earth").ToString(),
                 new JsonObj().Str("name", "sunsky").Str("class", "ScatterSky").Str("__parent", "Environment").ToString()
             };
+            if (skyCubemap != null)
+                env.Add(new JsonObj().Str("class", "SkyBox").Str("name", BeamNGSkyExporter.ObjectName).Str("__parent", "Environment").Arr("position", 0, 0, 0)
+                    .Str("material", BeamNGSkyExporter.MaterialName(s.levelName)).Bool("drawBottom", true).ToString());
             if (veg != null && veg.HasForest && s.vegetationWind)
                 env.Add(new JsonObj().Str("class", "ForestWindEmitter").Str("name", "forest_wind").Str("__parent", "Environment")
                     .Arr("position", 0, 0, 0).Bool("windEnabled", true).Bool("radialEmitter", false).Num("strength", 1f).Num("gustStrength", 0.5f)
@@ -153,14 +157,25 @@ namespace UnityToBeamNG
 
             // --- preview.png ---
             var def = spawns.Find(x => x.Info.IsDefault) ?? spawns[0];
-            RenderPreview(c, def);
+            RenderPreview(c, def, "preview.png", c.Settings.previewImagePath, null);
 
             // --- info.json ---
             float size = terrain != null ? terrain.Side : 1024f;
             var spawnArr = new List<string>();
+            bool ownMapPicture = !string.IsNullOrEmpty(s.previewImagePath);
             foreach (var sp in spawns)
-                spawnArr.Add(new JsonObj().Str("translationId", sp.Info.Display).Str("description", sp.Info.Display)
-                    .Str("objectname", sp.Info.Name).Str("preview", "preview.png").ToString());
+            {
+                // every spawn point has its own picture; the default one shares the map's picture if that was taken there
+                string pic = "preview.png";
+                if (sp != def || ownMapPicture || sp.Info.Preview != null)
+                {
+                    c.Poll("Picture of spawn point " + sp.Info.Display, 0.885f);
+                    pic = "preview_" + sp.Info.Name + ".png";
+                    RenderPreview(c, sp, pic, null, sp.Info.Preview);
+                }
+                spawnArr.Add(new JsonObj().Str("translationId", sp.Info.Display).Str("description", string.IsNullOrEmpty(sp.Info.Description) ? sp.Info.Display : sp.Info.Description)
+                    .Str("objectname", sp.Info.Name).Str("preview", pic).ToString());
+            }
             var info = new JsonObj().Str("title", s.mapName).Str("description", BeamNGModInfo.Description(s)).Str("authors", s.author)
                 .Str("version", s.version).Str("defaultSpawnPointName", def.Info.Name)
                 .Raw("defaultDate", new JsonObj().Num("year", 2026).Num("month", 6).Num("day", 20).ToString())
@@ -178,29 +193,33 @@ namespace UnityToBeamNG
             return def.Info.Name;
         }
 
-        static void RenderPreview(BeamNGExportContext c, ResolvedSpawn sp)
+        static void RenderPreview(BeamNGExportContext c, ResolvedSpawn sp, string file, string imagePath, Texture2D image)
         {
-            var path = c.Abs("preview.png");
-            c.Require("preview.png");
-            if (!string.IsNullOrEmpty(c.Settings.previewImagePath) && File.Exists(c.Settings.previewImagePath))
+            var path = c.Abs(file);
+            c.Require(file);
+            if (image != null || (!string.IsNullOrEmpty(imagePath) && File.Exists(imagePath)))
             {
                 Texture2D src = null; RenderTexture crt = null; Texture2D outTex = null;
                 try
                 {
-                    src = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                    if (!src.LoadImage(File.ReadAllBytes(c.Settings.previewImagePath))) throw new Exception("image could not be decoded");
+                    if (image == null)
+                    {
+                        src = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                        if (!src.LoadImage(File.ReadAllBytes(imagePath))) throw new Exception("image could not be decoded");
+                    }
+                    var pic = image != null ? image : src;
                     // cover-crop to 16:9
-                    float a = src.width / (float)src.height, target = 16f / 9f;
+                    float a = pic.width / (float)pic.height, target = 16f / 9f;
                     var sc = Vector2.one; var off = Vector2.zero;
                     if (a > target) { sc.x = target / a; off.x = (1f - sc.x) * 0.5f; } else { sc.y = a / target; off.y = (1f - sc.y) * 0.5f; }
                     crt = RenderTexture.GetTemporary(1280, 720, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-                    Graphics.Blit(src, crt, sc, off);
+                    Graphics.Blit(pic, crt, sc, off);
                     var prev0 = RenderTexture.active; RenderTexture.active = crt;
                     outTex = new Texture2D(1280, 720, TextureFormat.RGB24, false);
                     outTex.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0); outTex.Apply();
                     RenderTexture.active = prev0;
                     File.WriteAllBytes(path, outTex.EncodeToPNG());
-                    c.Report.Add(ReportStatus.PASS, "Level", "Own preview image used (cropped to 16:9, 1280x720).");
+                    c.Report.Add(ReportStatus.PASS, "Level", (image != null ? "Own picture for spawn point '" + sp.Info.Display + "'" : "Own preview image") + " used (cropped to 16:9, 1280x720).");
                     return;
                 }
                 catch (Exception e) { c.Report.Add(ReportStatus.WARNING, "Level", "Own preview image could not be used (" + e.Message + "); a screenshot of the spawn is rendered instead.", ""); }
@@ -236,7 +255,7 @@ namespace UnityToBeamNG
                 var t = new Texture2D(16, 9, TextureFormat.RGB24, false);
                 var px = new Color[16 * 9]; for (int i = 0; i < px.Length; i++) px[i] = new Color(0.2f, 0.3f, 0.4f);
                 t.SetPixels(px); File.WriteAllBytes(path, t.EncodeToPNG()); UnityEngine.Object.DestroyImmediate(t);
-                c.Report.Add(ReportStatus.WARNING, "Level", "Preview image could not be rendered (placeholder used): " + e.Message, "Replace preview.png in the mod later.");
+                c.Report.Add(ReportStatus.WARNING, "Level", "Preview image could not be rendered (placeholder used): " + e.Message, "Replace " + file + " in the mod later.");
             }
             finally
             {

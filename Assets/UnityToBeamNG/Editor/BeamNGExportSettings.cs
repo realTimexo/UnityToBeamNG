@@ -4,6 +4,7 @@ using UnityEngine;
 
 namespace UnityToBeamNG
 {
+    public enum BeamNGSkyMode { BeamNG, UnitySkybox }
     public enum BeamNGPlateStyle { GameDefault, GermanEU, PlainWhite }
 
     [Serializable]
@@ -34,6 +35,7 @@ namespace UnityToBeamNG
         public int maxTextureSize = 2048;
 
         // --- Modules ---
+        public bool exportNormalMaps = true;
         public bool exportTerrain = true;
         public bool exportMeshes = true;
         public bool smartCollision = true;           // performance: heavy objects get a simplified collision mesh, tiny ones none
@@ -74,6 +76,12 @@ namespace UnityToBeamNG
         [NonSerialized] public Transform spawnObject;
 
         // --- Environment ---
+        public BeamNGSkyMode skyMode = BeamNGSkyMode.BeamNG;
+        public string skyAssetGid = "";              // persisted reference to the chosen skybox (material, cubemap or 360 degree picture); empty = the scene's skybox
+        [NonSerialized] public UnityEngine.Object skyAsset;
+        public int skyFaceSize = 1024;               // pixels per side of the cube
+        public float skyBrightness = 1f;
+        public bool skyAtNight = false;              // false = BeamNG's stars at night
         public float timeOfDay = 0.13f;
         public float visibleDistance = 3000f;
 
@@ -92,6 +100,8 @@ namespace UnityToBeamNG
             }
             if (s == null) s = new BeamNGExportSettings();
             s.ResolveSpawnObject();
+            GlobalObjectId sky;
+            if (!string.IsNullOrEmpty(s.skyAssetGid) && GlobalObjectId.TryParse(s.skyAssetGid, out sky)) s.skyAsset = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(sky);
             return s;
         }
 
@@ -99,6 +109,7 @@ namespace UnityToBeamNG
         {
             if (!persist) return;
             spawnObjectGid = spawnObject != null ? GlobalObjectId.GetGlobalObjectIdSlow(spawnObject.gameObject).ToString() : "";
+            skyAssetGid = skyAsset != null ? GlobalObjectId.GetGlobalObjectIdSlow(skyAsset).ToString() : "";
             EditorPrefs.SetString(PrefsKey, JsonUtility.ToJson(this));
         }
 

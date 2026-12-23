@@ -229,6 +229,28 @@ namespace UnityToBeamNG
             return false;
         }
 
+        /// <summary>The distance model is shown below 60 pixels on screen: a point may move by 2 % of the object size, i.e. about one pixel.</summary>
+        public const float LodError = 0.02f;
+
+        static readonly string[] ThinWords = { "curb", "kerb", "bordstein", "sidewalk", "pavement", "footpath", "gehweg", "buergersteig", "bürgersteig", "fence", "zaun", "railing", "guardrail", "guard_rail", "guard rail",
+            "crashbarrier", "crash_barrier", "barrier", "leitplanke", "schutzplanke", "gelaender", "geländer", "hedge", "hecke", "bollard", "poller" };
+
+        /// <summary>Curbs, sidewalks, fences, guard rails, hedges: thin shapes that lose their form when simplified (by object, mesh or material name).</summary>
+        public static bool IsThinName(string n)
+        {
+            if (string.IsNullOrEmpty(n)) return false;
+            n = n.ToLowerInvariant();
+            foreach (var w in ThinWords) if (n.Contains(w)) return true;
+            return n == "rail" || n.StartsWith("rail_") || n.EndsWith("_rail");
+        }
+
+        public static bool IsThinDetail(MeshInstance inst)
+        {
+            if (IsThinName(inst.Renderer.name) || IsThinName(inst.Mesh.name) || (inst.Renderer.transform.parent != null && IsThinName(inst.Renderer.transform.parent.name))) return true;
+            if (inst.Materials != null) foreach (var m in inst.Materials) if (m != null && IsThinName(m.name)) return true;
+            return false;
+        }
+
         public const int MaxVertsPerShape = 60000;
 
         /// <summary>Splits a mesh with more than MaxVertsPerShape vertices into parts (one material/submesh each) so that no single shape exceeds 16-bit vertex indices.</summary>
@@ -340,26 +362,27 @@ namespace UnityToBeamNG
                 Mesh colSrc = null;
                 var ab = new Vector3(Mathf.Abs(ls0.x), Mathf.Abs(ls0.y), Mathf.Abs(ls0.z));
                 float worldDiag = Vector3.Scale(inst.Mesh.bounds.size, ab).magnitude, maxScale = Mathf.Max(ab.x, Mathf.Max(ab.y, ab.z), 1e-6f);
-                // a simplified collision may be off by a few centimetres (small objects) up to 2 % of the size; big objects and roads stay exact
-                float tolerance = Mathf.Clamp(0.02f * worldDiag, 0.05f, 0.35f) / maxScale;
-                bool drivable = worldDiag > 60f || IsDrivable(inst);
+                // a simplified collision may be off by a few centimetres (small objects) at most 10 cm; big objects, roads, curbs, sidewalks, fences, rails and hedges stay exact
+                float tolerance = Mathf.Clamp(0.01f * worldDiag, 0.02f, 0.1f) / maxScale;
+                bool thin = IsThinDetail(inst), drivable = worldDiag > 60f || thin || IsDrivable(inst);
                 string colKey = inst.Mesh.GetInstanceID() + "|" + tolerance.ToString("F4", CultureInfo.InvariantCulture);
                 if (simpl && !drivable && !colCache.TryGetValue(colKey, out colSrc))
                 {
                     colSrc = BeamNGMeshSimplifier.Simplify(inst.Mesh, 0.1f, false, tolerance);
+                    if (colSrc != null && !BeamNGMeshSimplifier.LooksLike(inst.Mesh, colSrc)) { Object.DestroyImmediate(colSrc); colSrc = null; }   // parts got lost (thin bars, posts)
                     colCache[colKey] = colSrc;
                 }
                 if (simpl && colSrc == null) { inst.Collision = BeamNGCollisionMode.VisibleMesh; exactCol++; }   // could not be simplified well enough: keep exact collision
                 simpl = inst.Collision == BeamNGCollisionMode.Simplified;
                 Mesh lodMesh = null;
-                if (c.Settings.autoLod && worldDiag < 100f && BeamNGMeshSimplifier.TriangleCount(inst.Mesh) >= c.Settings.autoLodMinTris && !(inst.Renderer is SkinnedMeshRenderer))
+                if (c.Settings.autoLod && !thin && worldDiag < 100f && BeamNGMeshSimplifier.TriangleCount(inst.Mesh) >= c.Settings.autoLodMinTris && !(inst.Renderer is SkinnedMeshRenderer))
                 {
                     if (!lodCache.TryGetValue(inst.Mesh.GetInstanceID(), out lodMesh))
                     {
                         // only use a distance model that still looks like the original (all parts present, textures not stretched)
                         foreach (var ratio in new[] { 0.25f, 0.5f })
                         {
-                            lodMesh = BeamNGMeshSimplifier.Simplify(inst.Mesh, ratio, true);
+                            lodMesh = BeamNGMeshSimplifier.Simplify(inst.Mesh, ratio, true, LodError * inst.Mesh.bounds.size.magnitude);
                             if (lodMesh == null || BeamNGMeshSimplifier.LooksLike(inst.Mesh, lodMesh)) break;
                             Object.DestroyImmediate(lodMesh); lodMesh = null;
                         }
@@ -428,7 +451,7 @@ namespace UnityToBeamNG
             c.Report.Exported += lines.Count;
             c.Report.Add(ReportStatus.PASS, "Mesh", $"{files.Count} unique mesh(es) written as .dae, {lines.Count} TSStatic object(s).");
             if (autoLods > 0) c.Report.Add(ReportStatus.PASS, "Performance", $"{autoLods} heavy mesh file(s) got an extra simplified distance detail level (lower triangle count when far away).");
-            if (exactCol > 0) c.Report.Add(ReportStatus.PASS, "Performance", $"{exactCol} heavy object(s) keep their exact collision (roads, large objects, or a simplified shape would not fit).");
+            if (exactCol > 0) c.Report.Add(ReportStatus.PASS, "Performance", $"{exactCol} heavy object(s) keep their exact collision (roads, curbs, fences, rails, large objects, or a simplified shape would not fit).");
             if (scan.SkippedLod > 0) c.Report.Add(ReportStatus.PASS, "Mesh", $"{scan.SkippedLod} LOD 1+ renderer(s) skipped (only LOD0 exported).");
             if (scan.MirroredObjects > 0) c.Report.Add(ReportStatus.PASS, "Mesh", $"{scan.MirroredObjects} object(s) with negative scale: mirroring baked into the mesh (BeamNG does not render negative scale).");
             return lines;

@@ -19,6 +19,9 @@ namespace UnityToBeamNG
 
         [TextArea] public string description = "";
 
+        [Tooltip("Own picture of this spawn point in the map selection (optional). Empty = a picture is taken at the spawn point.")]
+        public Texture2D preview;
+
         [Tooltip("Exactly one spawn point should be the default. Otherwise the first one (alphabetically) is used.")]
         public bool isDefault = true;
 

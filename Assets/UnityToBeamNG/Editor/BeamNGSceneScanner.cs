@@ -15,7 +15,8 @@ namespace UnityToBeamNG
     public class SpawnInfo
     {
         public string Name;
-        public string Display;
+        public string Display, Description = "";
+        public Texture2D Preview;
         public Transform T;
         public bool IsDefault;
     }
@@ -161,7 +162,8 @@ namespace UnityToBeamNG
             var used = new HashSet<string>();
             if (s.spawnObject != null)
             {
-                res.Spawns.Add(new SpawnInfo { Name = "spawns_default", Display = "Default", T = s.spawnObject, IsDefault = true });
+                var own = s.spawnObject.GetComponent<BeamNGSpawnPoint>();
+                res.Spawns.Add(new SpawnInfo { Name = "spawns_default", Display = own != null && !string.IsNullOrEmpty(own.displayName) ? own.displayName : "Default", Description = own != null ? own.description : "", Preview = own != null ? own.preview : null, T = s.spawnObject, IsDefault = true });
                 used.Add("spawns_default");
             }
             var comps = new List<BeamNGSpawnPoint>(Object.FindObjectsByType<BeamNGSpawnPoint>(FindObjectsSortMode.None));
@@ -175,7 +177,7 @@ namespace UnityToBeamNG
                 var name = baseName; int n = 2;
                 while (used.Contains(name)) name = baseName + "_" + (n++);
                 used.Add(name);
-                var info = new SpawnInfo { Name = name, Display = string.IsNullOrEmpty(c.displayName) ? c.name : c.displayName, T = c.transform };
+                var info = new SpawnInfo { Name = name, Display = string.IsNullOrEmpty(c.displayName) ? c.name : c.displayName, Description = c.description, Preview = c.preview, T = c.transform };
                 if (!defaultTaken && c.isDefault) { info.IsDefault = true; defaultTaken = true; }
                 res.Spawns.Add(info);
             }
